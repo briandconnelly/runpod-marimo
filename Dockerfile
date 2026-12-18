@@ -7,7 +7,7 @@ ARG CUDA_BASE_TAG=12.9.2-runtime-ubuntu24.04
 # renovate: datasource=docker depName=ubuntu
 ARG UBUNTU_BASE_TAG=24.04
 # renovate: datasource=docker depName=ghcr.io/astral-sh/uv
-ARG UV_VERSION=0.13.8
+ARG UV_VERSION=0.14.0
 ARG VARIANT=gpu
 
 # Named stage for the uv binary distribution. A named stage is used rather
@@ -81,8 +81,8 @@ COPY --from=uv-dist /uv /uvx /usr/local/bin/
 
 # ── GitHub CLI ───────────────────────────────────────────────────────────────
 # renovate: datasource=github-releases depName=cli/cli
-ARG GH_VERSION=v2.104.0
-ARG GH_SHA256=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
+ARG GH_VERSION=v2.108.0
+ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
 RUN curl -fsSL "https://github.com/cli/cli/releases/download/${GH_VERSION}/gh_${GH_VERSION#v}_linux_amd64.tar.gz" \
         -o /tmp/gh.tar.gz && \
     echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c && \
@@ -95,8 +95,8 @@ RUN curl -fsSL "https://github.com/cli/cli/releases/download/${GH_VERSION}/gh_${
 # The release tarball carries no LICENSE, so it is fetched from the same tag
 # as a second checksum-verified download.
 # renovate: datasource=github-releases depName=duckdb/duckdb
-ARG DUCKDB_VERSION=v2.0.0
-ARG DUCKDB_SHA256=c6507206baf7793c6013dbd82368469a45f20dc0e17a6f92f204602f652ed2bc
+ARG DUCKDB_VERSION=v2.0.1
+ARG DUCKDB_SHA256=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
 ARG DUCKDB_LICENSE_SHA256=075c33400ffcb0c586dd106a029d3e733e9da3693f8fcb9cebfc651c8a2f14e3
 RUN curl -fsSL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz" \
         -o /tmp/duckdb.tar.gz && \
@@ -114,8 +114,8 @@ RUN curl -fsSL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERS
 # A bare binary with no LICENSE alongside, so the LICENSE is fetched from
 # the same tag as a second checksum-verified download.
 # renovate: datasource=github-releases depName=runpod/runpodctl
-ARG RUNPODCTL_VERSION=v3.1.1
-ARG RUNPODCTL_SHA256=ae0a2e5ff723c8fceb609e7120dfcaa4d681bf3015adc74141812a21f2bb9486
+ARG RUNPODCTL_VERSION=v3.2.0
+ARG RUNPODCTL_SHA256=0e309c582d0434708dbbff4222849de278949646ac71b33e2b32975727d51604
 ARG RUNPODCTL_LICENSE_SHA256=3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
 RUN curl -fsSL "https://github.com/runpod/runpodctl/releases/download/${RUNPODCTL_VERSION}/runpodctl-linux-amd64" \
         -o /usr/local/bin/runpodctl && \
@@ -141,8 +141,8 @@ RUN curl -fsSL "https://github.com/runpod/runpodctl/releases/download/${RUNPODCT
 # notebook cannot import it. The tarball carries its LICENSE, shipped under
 # /usr/share/licenses/node because this image is published publicly.
 # renovate: datasource=node-version depName=node
-ARG NODE_VERSION=26.13.1
-ARG NODE_SHA256=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778
+ARG NODE_VERSION=26.15.1
+ARG NODE_SHA256=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
 RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
         -o /tmp/node.tar.gz && \
     echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c && \
@@ -177,9 +177,9 @@ RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-l
 # a tiny launcher goes on PATH — the same shape as pi's own installer, which
 # execs the release binary from a managed directory.
 # renovate: datasource=github-releases depName=earendil-works/pi
-ARG PI_VERSION=v1.5.2
-ARG PI_SHA256=811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5
-ARG PI_LICENSE_SHA256=0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48
+ARG PI_VERSION=v1.10.0
+ARG PI_SHA256=9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82
+ARG PI_LICENSE_SHA256=4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7
 # hadolint ignore=SC2016  # the "$@" must reach the launcher unexpanded
 RUN curl -fsSL "https://github.com/earendil-works/pi/releases/download/${PI_VERSION}/pi-linux-x64.tar.gz" \
         -o /tmp/pi.tar.gz && \
@@ -197,8 +197,8 @@ RUN curl -fsSL "https://github.com/earendil-works/pi/releases/download/${PI_VERS
 
 # opencode (https://opencode.ai) is a single self-contained binary.
 # renovate: datasource=github-releases depName=anomalyco/opencode
-ARG OPENCODE_VERSION=v2.3.0
-ARG OPENCODE_SHA256=fc0f81522aceeabac47693d88389efa2bc517ce74c2c38fd6967819fcc6e4d3b
+ARG OPENCODE_VERSION=v2.6.3
+ARG OPENCODE_SHA256=26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30
 ARG OPENCODE_LICENSE_SHA256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b
 RUN curl -fsSL "https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
         -o /tmp/opencode.tar.gz && \
@@ -232,8 +232,8 @@ RUN curl -fsSL "https://github.com/anomalyco/opencode/releases/download/${OPENCO
 # repo root, outside the extracted subtree, so it is unpacked separately —
 # this image is published publicly and ships Apache-2.0 code.
 # renovate: datasource=github-tags depName=marimo-team/marimo-pair
-ARG MARIMO_PAIR_VERSION=v0.0.20
-ARG MARIMO_PAIR_SHA256=7627a0396e06527f1fd0d55e0fe1975a554440eaf960eba91fa1ab3ceeda40e8
+ARG MARIMO_PAIR_VERSION=v0.1.0
+ARG MARIMO_PAIR_SHA256=dea8298a188952ba35ef4a319e3edbe8f31bd58c46931f5c7186f019b2b5cfc4
 RUN curl -fsSL "https://github.com/marimo-team/marimo-pair/archive/refs/tags/${MARIMO_PAIR_VERSION}.tar.gz" \
         -o /tmp/marimo-pair.tar.gz && \
     echo "${MARIMO_PAIR_SHA256}  /tmp/marimo-pair.tar.gz" | sha256sum -c && \
@@ -384,9 +384,9 @@ RUN install -d -o runpod -g runpod /opt/uv-python && \
 # per-spec venv, which we pre-populate below so the first pod boot doesn't
 # block on marimo's download + install.
 # renovate: datasource=pypi depName=huggingface_hub
-ARG HUGGINGFACE_HUB_VERSION=2.4.0
+ARG HUGGINGFACE_HUB_VERSION=2.8.0
 # renovate: datasource=pypi depName=ty
-ARG TY_VERSION=0.0.104
+ARG TY_VERSION=1.5.0
 RUN su -l runpod -c "uv tool install huggingface_hub==${HUGGINGFACE_HUB_VERSION} && uv tool install ty==${TY_VERSION}"
 
 # ── Marimo uvx cache warm-up ─────────────────────────────────────────────────
@@ -406,7 +406,7 @@ RUN su -l runpod -c "uv tool install huggingface_hub==${HUGGINGFACE_HUB_VERSION}
 # through runpod-env.sh, both set here rather than with the other runtime
 # variables above, so a marimo bump rebuilds only from this point on.
 # renovate: datasource=pypi depName=marimo
-ARG MARIMO_VERSION=0.25.2
+ARG MARIMO_VERSION=0.26.1
 ENV MARIMO_VERSION=${MARIMO_VERSION}
 RUN printf 'export MARIMO_VERSION=%s\n' "${MARIMO_VERSION}" >> /etc/profile.d/runpod-env.sh && \
     su -l runpod -c "uvx 'marimo[mcp,lsp]==${MARIMO_VERSION}' --version" && \
