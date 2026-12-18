@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated marimo to 0.26.1.
+- Updated uv to 0.14.0.
+- Updated huggingface_hub to 2.8.0.
+- Updated ty to 1.5.0 (major version).
+- Updated GitHub CLI to v2.108.0.
+- Updated DuckDB CLI to v2.0.1.
+- Updated runpodctl to v3.2.0.
+- Updated Node.js to v26.15.1.
+- Updated pi to v1.10.0.
+- Updated opencode to v2.6.3.
+- Updated marimo-pair to v0.1.0.
+
 ## [0.11.0] - 2026-11-14
 
 ### Security
