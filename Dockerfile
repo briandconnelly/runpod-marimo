@@ -197,8 +197,8 @@ RUN curl -fsSL "https://github.com/earendil-works/pi/releases/download/${PI_VERS
 
 # opencode (https://opencode.ai) is a single self-contained binary.
 # renovate: datasource=github-releases depName=anomalyco/opencode
-ARG OPENCODE_VERSION=v2.6.3
-ARG OPENCODE_SHA256=26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30
+ARG OPENCODE_VERSION=v2.6.4
+ARG OPENCODE_SHA256=df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170
 ARG OPENCODE_LICENSE_SHA256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b
 RUN curl -fsSL "https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
         -o /tmp/opencode.tar.gz && \
