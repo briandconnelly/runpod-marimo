@@ -33,6 +33,12 @@
       "matchDatasources": ["docker"],
       "matchDepNames": ["nvidia/cuda"],
       "allowedVersions": ">=13.0 <13.1"
+    },
+    {
+      "description": "Keep the CPU base on Ubuntu 24.04 so it matches the GPU base. nvidia/cuda publishes ubuntu26.04 tags only from CUDA 13.3, above the 13.0.x cap, so moving the CPU variant alone would split the two variants onto different OS releases while CI smoke-tests only the CPU image. Raise this together with the CUDA constraint.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["ubuntu"],
+      "allowedVersions": "<26.04"
     }
   ]
 }
