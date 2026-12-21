@@ -345,7 +345,16 @@ fi
 # unchanged and cannot inject commands — this script runs as root, so unescaped
 # interpolation of user-controlled env vars would be a privilege-escalation hole.
 WORKSPACE_Q=$(printf '%q' "$WORKSPACE")
-MARIMO_ARGS="edit --host 0.0.0.0 --port 2971 ${AUTH_FLAG} --sandbox ${WORKSPACE_Q}"
+# marimo rejects a WebSocket whose Origin is not the Host it reached.
+# Runpod's proxy forwards the browser's Origin
+# (https://<pod-id>-2971.proxy.runpod.net) but rewrites Host, so without
+# this the editor loads and its kernel never connects. Only that one
+# origin is allowed, and its requests still need the token.
+ORIGIN_FLAG=""
+if [[ -n "${RUNPOD_POD_ID:-}" ]]; then
+    ORIGIN_FLAG=$(printf -- '--allow-origins %q' "https://${RUNPOD_POD_ID}-2971.proxy.runpod.net")
+fi
+MARIMO_ARGS="edit --host 0.0.0.0 --port 2971 ${AUTH_FLAG} ${ORIGIN_FLAG} --sandbox ${WORKSPACE_Q}"
 
 # MARIMO_VERSION is set at build time (Dockerfile ARG → ENV → /etc/profile.d/)
 # and pins the exact marimo release so the image is deterministic.

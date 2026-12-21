@@ -63,6 +63,22 @@ http_code() {
     curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@" "$url"
 }
 
+# ws_code ORIGIN — print the HTTP status of an authenticated WebSocket
+#   upgrade to marimo's /ws sent with ORIGIN: 101 accepted, 403 refused.
+#   marimo also answers 403 without the token or session parameters, so
+#   both are sent. An accepted socket stays open until --max-time; curl
+#   still prints the 101. Each accepted probe opens an unsaved session.
+ws_code() {
+    curl -s -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+        -H "Origin: $1" -G \
+        --data-urlencode access_token@/home/runpod/.config/marimo/token \
+        --data-urlencode "session_id=s_origin_probe_$RANDOM" \
+        --data-urlencode file=__new__origin_probe \
+        http://localhost:2971/ws
+}
+
 # wait_for_health SECONDS — poll /health until 2xx or the deadline passes.
 #   Per-attempt --connect-timeout / --max-time cap each curl so a stalled
 #   TCP-accepted-but-HTTP-hung server cannot push the total past the deadline.
@@ -164,6 +180,32 @@ version_major_ge() {
     [[ -n "$major" && "$major" -ge "$min" ]]
 }
 
+# version_ge A B — version A is B or newer (sort -V ordering)
+version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
+
+# pid1_is_tini — PID 1 is tini, under its own name or as docker-init: when
+#   Docker runs a container with --init (Runpod does), its bundled tini is
+#   PID 1, and start_marimo.sh skips its own tini because it is not PID 1.
+pid1_is_tini() {
+    [[ "$(ps -o comm= -p 1 | tr -d ' ')" == tini ]] ||
+        /proc/1/exe --version 2>/dev/null | grep -q '^tini version'
+}
+
+# sandbox_venv — print the venv of the oldest running notebook kernel, or
+#   nothing if none runs. A --sandbox kernel runs
+#   `<venv>/bin/python -P -m marimo._ipc.launch_kernel`; where that venv
+#   lives depends on the marimo and uv versions (/tmp/marimo-sandbox-*/venv
+#   through marimo 0.25, $UV_CACHE_DIR/environments-v2/notebook-* with
+#   0.26), so read it from the process. Oldest, so a notebook the user
+#   opened is preferred over one a WebSocket probe above started.
+sandbox_venv() {
+    local pid py
+    pid=$(pgrep -of '/bin/python -P -m marimo\._ipc\.launch_kernel' || true)
+    [[ -n "$pid" ]] || return 0
+    py=$(tr '\0' '\n' < "/proc/$pid/cmdline" | head -1)
+    dirname "$(dirname "$py")"
+}
+
 shared_tests() {
     section "Environment"
     echo "MARIMO_VERSION: ${MARIMO_VERSION:-<unset>}"
@@ -228,6 +270,23 @@ shared_tests() {
         eq "$(http_code http://localhost:2971/api/status)" 401
     check "API accepts the resolved token" \
         eq "$(http_code http://localhost:2971/api/status -G --data-urlencode access_token@/home/runpod/.config/marimo/token)" 200
+    # The editor's kernel connects over a WebSocket, which marimo refuses
+    # (403) unless its Origin is the server's own or an --allow-origins
+    # entry. Through Runpod's proxy the Origin is the proxy URL, so that
+    # must be accepted (101) while other sites stay refused. Same-origin
+    # is the positive control: it proves the probe can see a 101.
+    check "WebSocket accepts its own origin" \
+        eq "$(ws_code http://localhost:2971)" 101
+    # marimo only checks WebSocket origins from 0.26.0, so an older
+    # MARIMO_VERSION override accepts every origin.
+    if version_ge "${MARIMO_VERSION:-0}" 0.26.0; then
+        check "WebSocket refuses a foreign origin" \
+            eq "$(ws_code https://evil.example)" 403
+    fi
+    if [[ -n "${RUNPOD_POD_ID:-}" ]]; then
+        check "WebSocket accepts the Runpod proxy origin" \
+            eq "$(ws_code "https://${RUNPOD_POD_ID}-2971.proxy.runpod.net")" 101
+    fi
 
     section "Marimo process"
     local MARIMO_PID MARIMO_USER MARIMO_CMD MARIMO_WS
@@ -254,7 +313,7 @@ shared_tests() {
         # ancestry", not a particular depth.
         local MARIMO_ANCESTORS
         MARIMO_ANCESTORS=$(ancestors_of "$MARIMO_PID")
-        check "PID 1 is tini"                        eq "$(ps -o comm= -p 1 | tr -d ' ')" tini
+        check "PID 1 is tini"                        pid1_is_tini
         check "no shell between PID 1 and marimo"    not grep -qxE 'bash|sh|dash' <<<"$MARIMO_ANCESTORS"
         # The uvx binary execs its sibling uv (`uv tool uvx`), so the
         # parent normally reports as `uv`; accept either name.
@@ -578,8 +637,7 @@ shared_tests() {
     # PEP 723 header, at which point it ships into the sandbox venv's own
     # site-packages by design.
     local SBX_VENV PY
-    # shellcheck disable=SC2012  # mtime sort is the point; the glob is a fixed /tmp pattern
-    SBX_VENV=$(ls -dt /tmp/marimo-sandbox-*/venv 2>/dev/null | head -1 || true)
+    SBX_VENV=$(sandbox_venv)
     if [[ -n "$SBX_VENV" ]]; then
         PY="$SBX_VENV/bin/python"
         check "sandbox venv python exists"     test -x "$PY"
@@ -588,7 +646,7 @@ shared_tests() {
         check "no uv tool env on sandbox sys.path" \
             "$PY" -c 'import sys; sys.exit(1 if any("/.local/share/uv/tools/" in p for p in sys.path) else 0)'
     else
-        echo "  (skipped — no /tmp/marimo-sandbox-*/venv yet; open a notebook and rerun)"
+        echo "  (skipped — no notebook kernel running; open a notebook and rerun)"
     fi
 }
 
