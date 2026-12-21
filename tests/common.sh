@@ -63,6 +63,22 @@ http_code() {
     curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@" "$url"
 }
 
+# ws_code ORIGIN — print the HTTP status of an authenticated WebSocket
+#   upgrade to marimo's /ws sent with ORIGIN: 101 accepted, 403 refused.
+#   marimo also answers 403 without the token or session parameters, so
+#   both are sent. An accepted socket stays open until --max-time; curl
+#   still prints the 101. Each accepted probe opens an unsaved session.
+ws_code() {
+    curl -s -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+        -H "Origin: $1" -G \
+        --data-urlencode access_token@/home/runpod/.config/marimo/token \
+        --data-urlencode "session_id=s_origin_probe_$RANDOM" \
+        --data-urlencode file=__new__origin_probe \
+        http://localhost:2971/ws
+}
+
 # wait_for_health SECONDS — poll /health until 2xx or the deadline passes.
 #   Per-attempt --connect-timeout / --max-time cap each curl so a stalled
 #   TCP-accepted-but-HTTP-hung server cannot push the total past the deadline.
@@ -228,6 +244,19 @@ shared_tests() {
         eq "$(http_code http://localhost:2971/api/status)" 401
     check "API accepts the resolved token" \
         eq "$(http_code http://localhost:2971/api/status -G --data-urlencode access_token@/home/runpod/.config/marimo/token)" 200
+    # The editor's kernel connects over a WebSocket, which marimo refuses
+    # (403) unless its Origin is the server's own or an --allow-origins
+    # entry. Through Runpod's proxy the Origin is the proxy URL, so that
+    # must be accepted (101) while other sites stay refused. Same-origin
+    # is the positive control: it proves the probe can see a 101.
+    check "WebSocket accepts its own origin" \
+        eq "$(ws_code http://localhost:2971)" 101
+    check "WebSocket refuses a foreign origin" \
+        eq "$(ws_code https://evil.example)" 403
+    if [[ -n "${RUNPOD_POD_ID:-}" ]]; then
+        check "WebSocket accepts the Runpod proxy origin" \
+            eq "$(ws_code "https://${RUNPOD_POD_ID}-2971.proxy.runpod.net")" 101
+    fi
 
     section "Marimo process"
     local MARIMO_PID MARIMO_USER MARIMO_CMD MARIMO_WS
