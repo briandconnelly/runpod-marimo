@@ -14,8 +14,8 @@ The image is published in two variants from a single Dockerfile:
 
 Bare version tags (without a `-gpu` or `-cpu` suffix) resolve to the GPU variant.
 
-The GPU variant requires an NVIDIA driver supporting CUDA 12.9 (Linux driver >= 575), or a 535/550/560/565/570-series driver via CUDA forward compatibility.
-On an older driver the container refuses to start with `unsatisfied condition: cuda>=12.9`.
+The GPU variant requires an NVIDIA driver supporting CUDA 13.0 (Linux driver >= 580), or a 535/550/565/570/575-series driver via CUDA forward compatibility.
+On an older driver the container refuses to start with `unsatisfied condition: cuda>=13.0`.
 
 The [GPU](README-gpu.md) and [CPU](README-cpu.md) variants each have a dedicated README tailored for Runpod's pod template page.
 

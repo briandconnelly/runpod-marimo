@@ -6,7 +6,7 @@ Source: [GitHub](https://github.com/briandconnelly/runpod-marimo) · [Report a b
 
 ## Host requirements
 
-Requires an NVIDIA driver supporting CUDA 12.9 (Linux driver >= 575), or a 535/550/560/565/570-series driver via CUDA forward compatibility — otherwise the container refuses to start with `unsatisfied condition: cuda>=12.9`.
+Requires an NVIDIA driver supporting CUDA 13.0 (Linux driver >= 580), or a 535/550/565/570/575-series driver via CUDA forward compatibility — otherwise the container refuses to start with `unsatisfied condition: cuda>=13.0`.
 
 ## Reproducible notebooks by design
 
