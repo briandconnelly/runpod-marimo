@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated the GPU variant's CUDA base image to 13.0.3 (major version), matching Runpod's CUDA 13 host requirement. The GPU variant now requires an NVIDIA driver supporting CUDA 13.0 (Linux driver >= 580), or a 535/550/565/570/575-series driver via CUDA forward compatibility; on any other driver, including the 560 series that 12.9.2 accepted, the container refuses to start with `unsatisfied condition: cuda>=13.0`. The base stays on CUDA 13.0 rather than the newest 13.x because each minor raises that floor, and CUDA 13.0 is the oldest version the fleet now runs. Notebooks bring their own CUDA libraries through their PEP 723 headers and are unaffected.
 - Updated marimo to 0.26.1.
 - Updated uv to 0.14.0.
 - Updated huggingface_hub to 2.8.0.

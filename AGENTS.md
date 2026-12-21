@@ -36,7 +36,7 @@ Every downloaded binary follows one pattern; `scripts/sync-checksums.sh` and Ren
 - The tool's LICENSE under `/usr/share/licenses/<tool>/`. If the release tarball has none, fetch it from the same tag as a second pinned download named `<TOOL>_LICENSE_SHA256`.
 - Smoke checks in `tests/common.sh` that execute the binary (`--version`) as both `root` and `runpod`.
 
-Do not bump by hand the pins that `renovate.json` constrains: Python stays on 3.13.x, and `nvidia/cuda` stays below 13 until fleet driver coverage is checked.
+Do not bump by hand the pins that `renovate.json` constrains: Python stays on 3.13.x, and `nvidia/cuda` stays on 13.0.x until fleet driver coverage for a newer minor is checked.
 
 ## Pod-template READMEs
 
