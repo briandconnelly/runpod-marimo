@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-21
+
 ### Changed
 
 - Updated the GPU variant's CUDA base image to 13.0.3 (major version), matching Runpod's CUDA 13 host requirement. The GPU variant now requires an NVIDIA driver supporting CUDA 13.0 (Linux driver >= 580), or a 535/550/565/570/575-series driver via CUDA forward compatibility; on any other driver, including the 560 series that 12.9.2 accepted, the container refuses to start with `unsatisfied condition: cuda>=13.0`. The base stays on CUDA 13.0 rather than the newest 13.x because each minor raises that floor, and CUDA 13.0 is the oldest version the fleet now runs. Notebooks whose PEP 723 dependencies ship their own CUDA libraries (such as PyTorch or JAX wheels) are unaffected. A notebook that uses the image's CUDA runtime instead, by loading `libcudart.so.12` directly or through an extension linked against it, no longer finds it: the image now provides `libcudart.so.13`, so such a notebook must declare its own CUDA 12 runtime (for example `nvidia-cuda-runtime-cu12`) or move to CUDA 13.
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated runpodctl to v3.2.0.
 - Updated Node.js to v26.15.1.
 - Updated pi to v1.10.0.
-- Updated opencode to v2.6.3.
+- Updated opencode to v2.6.6.
 - Updated marimo-pair to v0.1.0.
 
 ## [0.11.0] - 2026-11-14
