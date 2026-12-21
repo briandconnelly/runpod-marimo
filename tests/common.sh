@@ -180,6 +180,9 @@ version_major_ge() {
     [[ -n "$major" && "$major" -ge "$min" ]]
 }
 
+# version_ge A B — version A is B or newer (sort -V ordering)
+version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
+
 shared_tests() {
     section "Environment"
     echo "MARIMO_VERSION: ${MARIMO_VERSION:-<unset>}"
@@ -251,8 +254,12 @@ shared_tests() {
     # is the positive control: it proves the probe can see a 101.
     check "WebSocket accepts its own origin" \
         eq "$(ws_code http://localhost:2971)" 101
-    check "WebSocket refuses a foreign origin" \
-        eq "$(ws_code https://evil.example)" 403
+    # marimo only checks WebSocket origins from 0.26.0, so an older
+    # MARIMO_VERSION override accepts every origin.
+    if version_ge "${MARIMO_VERSION:-0}" 0.26.0; then
+        check "WebSocket refuses a foreign origin" \
+            eq "$(ws_code https://evil.example)" 403
+    fi
     if [[ -n "${RUNPOD_POD_ID:-}" ]]; then
         check "WebSocket accepts the Runpod proxy origin" \
             eq "$(ws_code "https://${RUNPOD_POD_ID}-2971.proxy.runpod.net")" 101
