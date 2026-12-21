@@ -44,8 +44,7 @@ check "nvidia-smi runs"             nvidia-smi -L
 check "nvidia-smi lists a GPU"      output_has '^GPU ' nvidia-smi -L
 check "runpod user can nvidia-smi"  output_has '^GPU ' as_runpod 'nvidia-smi -L'
 
-# shellcheck disable=SC2012  # mtime sort is the point; the glob is a fixed /tmp pattern
-SBX_VENV=$(ls -dt /tmp/marimo-sandbox-*/venv 2>/dev/null | head -1 || true)
+SBX_VENV=$(sandbox_venv)
 if [[ -n "$SBX_VENV" ]]; then
     PY="$SBX_VENV/bin/python"
     check "libcuda.so.1 loadable via ctypes" "$PY" -c 'import ctypes; ctypes.CDLL("libcuda.so.1")'
@@ -53,7 +52,7 @@ if [[ -n "$SBX_VENV" ]]; then
     check "cuInit(0) succeeds"               "$PY" -c 'import ctypes; cuda=ctypes.CDLL("libcuda.so.1"); rc=cuda.cuInit(0); assert rc==0, rc'
     check "cuDeviceGetCount >= 1"            "$PY" -c 'import ctypes; cuda=ctypes.CDLL("libcuda.so.1"); cuda.cuInit(0); n=ctypes.c_int(); rc=cuda.cuDeviceGetCount(ctypes.byref(n)); assert rc==0 and n.value>=1, (rc,n.value)'
 else
-    echo "  (ctypes CUDA load / cuInit checks skipped — no sandbox venv; open a notebook and rerun)"
+    echo "  (ctypes CUDA load / cuInit checks skipped — no notebook kernel running; open a notebook and rerun)"
 fi
 
 summary

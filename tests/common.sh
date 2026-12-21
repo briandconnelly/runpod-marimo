@@ -183,6 +183,29 @@ version_major_ge() {
 # version_ge A B — version A is B or newer (sort -V ordering)
 version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
 
+# pid1_is_tini — PID 1 is tini, under its own name or as docker-init: when
+#   Docker runs a container with --init (Runpod does), its bundled tini is
+#   PID 1, and start_marimo.sh skips its own tini because it is not PID 1.
+pid1_is_tini() {
+    [[ "$(ps -o comm= -p 1 | tr -d ' ')" == tini ]] ||
+        /proc/1/exe --version 2>/dev/null | grep -q '^tini version'
+}
+
+# sandbox_venv — print the venv of the oldest running notebook kernel, or
+#   nothing if none runs. A --sandbox kernel runs
+#   `<venv>/bin/python -P -m marimo._ipc.launch_kernel`; where that venv
+#   lives depends on the marimo and uv versions (/tmp/marimo-sandbox-*/venv
+#   through marimo 0.25, $UV_CACHE_DIR/environments-v2/notebook-* with
+#   0.26), so read it from the process. Oldest, so a notebook the user
+#   opened is preferred over one a WebSocket probe above started.
+sandbox_venv() {
+    local pid py
+    pid=$(pgrep -of '/bin/python -P -m marimo\._ipc\.launch_kernel' || true)
+    [[ -n "$pid" ]] || return 0
+    py=$(tr '\0' '\n' < "/proc/$pid/cmdline" | head -1)
+    dirname "$(dirname "$py")"
+}
+
 shared_tests() {
     section "Environment"
     echo "MARIMO_VERSION: ${MARIMO_VERSION:-<unset>}"
@@ -290,7 +313,7 @@ shared_tests() {
         # ancestry", not a particular depth.
         local MARIMO_ANCESTORS
         MARIMO_ANCESTORS=$(ancestors_of "$MARIMO_PID")
-        check "PID 1 is tini"                        eq "$(ps -o comm= -p 1 | tr -d ' ')" tini
+        check "PID 1 is tini"                        pid1_is_tini
         check "no shell between PID 1 and marimo"    not grep -qxE 'bash|sh|dash' <<<"$MARIMO_ANCESTORS"
         # The uvx binary execs its sibling uv (`uv tool uvx`), so the
         # parent normally reports as `uv`; accept either name.
@@ -614,8 +637,7 @@ shared_tests() {
     # PEP 723 header, at which point it ships into the sandbox venv's own
     # site-packages by design.
     local SBX_VENV PY
-    # shellcheck disable=SC2012  # mtime sort is the point; the glob is a fixed /tmp pattern
-    SBX_VENV=$(ls -dt /tmp/marimo-sandbox-*/venv 2>/dev/null | head -1 || true)
+    SBX_VENV=$(sandbox_venv)
     if [[ -n "$SBX_VENV" ]]; then
         PY="$SBX_VENV/bin/python"
         check "sandbox venv python exists"     test -x "$PY"
@@ -624,7 +646,7 @@ shared_tests() {
         check "no uv tool env on sandbox sys.path" \
             "$PY" -c 'import sys; sys.exit(1 if any("/.local/share/uv/tools/" in p for p in sys.path) else 0)'
     else
-        echo "  (skipped — no /tmp/marimo-sandbox-*/venv yet; open a notebook and rerun)"
+        echo "  (skipped — no notebook kernel running; open a notebook and rerun)"
     fi
 }
 
