@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Promoting a release now also moves the `latest` tag to the validated GPU image. 0.13.0's switch to digest promotion stopped updating it, so `latest` stayed on 0.12.0 until it was moved by hand.
+
 ## [0.13.0] - 2026-12-23
 
 ### Changed

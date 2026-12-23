@@ -9,10 +9,10 @@ The image is published in two variants from a single Dockerfile:
 
 | Variant | Base image | Tag examples |
 |---|---|---|
-| GPU | `nvidia/cuda:*-runtime-ubuntu24.04` | `0.13.0`, `0.13`, `0.13.0-gpu`, `0.13-gpu` |
+| GPU | `nvidia/cuda:*-runtime-ubuntu24.04` | `0.13.0`, `0.13`, `0.13.0-gpu`, `0.13-gpu`, `latest` |
 | CPU | `ubuntu:24.04` | `0.13.0-cpu`, `0.13-cpu` |
 
-Bare version tags (without a `-gpu` or `-cpu` suffix) resolve to the GPU variant.
+Bare version tags (without a `-gpu` or `-cpu` suffix) and `latest` resolve to the GPU variant.
 
 The GPU variant requires an NVIDIA driver supporting CUDA 13.0 (Linux driver >= 580), or a 535/550/565/570/575-series driver via CUDA forward compatibility.
 On an older driver the container refuses to start with `unsatisfied condition: cuda>=13.0`.
@@ -148,7 +148,7 @@ Harnesses other than Claude Code and Codex may scan different directories; point
 
 ## Building
 
-Images are built and published to [GitHub Container Registry](https://ghcr.io) automatically when a version tag (`v*.*.*`) is pushed.
+Release images are built as candidates, validated, and then promoted unchanged to their public tags on [GitHub Container Registry](https://ghcr.io); pushing a version tag does not publish anything by itself.
 
 To build locally:
 

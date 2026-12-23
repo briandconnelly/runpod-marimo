@@ -22,9 +22,9 @@ on:
         required: true
         type: string
 
-# One release at a time, never cancelled in flight. Releases share the
-# minor aliases (0.10, 0.10-cpu, ...), so two promotions running at once could
-# interleave their CPU and GPU updates and leave those aliases pointing at
+# One release at a time, never cancelled in flight. Releases share `latest` and
+# the minor aliases (0.10, 0.10-cpu, ...), so two promotions running at once
+# could interleave their CPU and GPU updates and leave those aliases pointing at
 # different versions.
 concurrency:
   group: publish
@@ -124,7 +124,7 @@ jobs:
             --expect-revision "$COMMIT" \
             --expect-version "$VERSION" \
             --expect-description "GPU" \
-            "${VERSION}" "${MINOR}" "${VERSION}-gpu" "${MINOR}-gpu"
+            "${VERSION}" "${MINOR}" "${VERSION}-gpu" "${MINOR}-gpu" latest
 
       - name: Summarize promoted digests
         env:
@@ -141,6 +141,6 @@ jobs:
 
           | Variant | Tags | Promoted digest |
           |---|---|---|
-          | GPU | \`${VERSION}\`, \`${MINOR}\`, \`${VERSION}-gpu\`, \`${MINOR}-gpu\` | \`ghcr.io/${repo}@${GPU_DIGEST}\` |
+          | GPU | \`${VERSION}\`, \`${MINOR}\`, \`${VERSION}-gpu\`, \`${MINOR}-gpu\`, \`latest\` | \`ghcr.io/${repo}@${GPU_DIGEST}\` |
           | CPU | \`${VERSION}-cpu\`, \`${MINOR}-cpu\` | \`ghcr.io/${repo}@${CPU_DIGEST}\` |
           EOF

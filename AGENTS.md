@@ -69,6 +69,7 @@ CI only smoke-tests the CPU variant (GitHub has no GPU runners), yet bare versio
 4. Open and run a notebook in the browser (to verify the live WebSocket/kernel path through the proxy), then run `tests/run-remote.sh <ssh-target> gpu`. The headless sandbox-isolation and ctypes CUDA probes run automatically even without an open notebook; for a pre-release run, also confirm that the live sandbox-venv checks (`Sandbox isolation` and `live sandbox:` CUDA checks) ran rather than skipping, and read the printed summary for zero failures.
 5. Tag that same commit `vX.Y.Z` and push the tag, then promote the exact validated CPU and GPU digests via `gh workflow run docker-publish.yml -f tag=vX.Y.Z -f cpu_digest=<cpu-digest> -f gpu_digest=<gpu-digest>` (which verifies both digests before updating any public tag).
 6. Run `scripts/release.sh --gpu-digest <gpu-digest> X.Y.Z` to verify the promoted tags match the validated GPU digest and publish the GitHub release.
+7. Update the `runpod-marimo-gpu` and `runpod-marimo-cpu` Runpod pod templates: set each image to the new `X.Y.Z-gpu` or `X.Y.Z-cpu` tag, and paste `README-gpu.md` or `README-cpu.md` from the release tag into its README field. The Runpod MCP server's `update-template` tool sets the image but has no README field, so paste the READMEs in the console.
 
 ## Validation
 
