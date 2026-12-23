@@ -49,6 +49,14 @@ version="${version#v}"
 tag="v$version"
 echo "Release: $tag"
 
+# Ensure origin points to the repository gh release create targets, so a fork
+# clone cannot verify a tag against one repository and publish to another.
+origin_url=$(git remote get-url origin 2>/dev/null) \
+    || die "no 'origin' git remote configured"
+if [[ ! "$origin_url" =~ github\.com[:/]${REPO}(\.git)?$ ]]; then
+    die "origin ($origin_url) does not point to $REPO"
+fi
+
 # The tag must exist on GitHub, not just locally: the release attaches to it.
 # Query origin before fetching: `git fetch origin refs/tags/$tag:refs/tags/$tag`
 # refuses when a local tag of the same name points at a different object, which
@@ -84,15 +92,20 @@ fi
 commit=$(git rev-parse "refs/tags/$tag^{commit}")
 echo "  tag on origin: $tag -> ${commit:0:7}"
 
-if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+release_err=""
+if release_err=$(gh release view "$tag" --repo "$REPO" 2>&1 >/dev/null); then
     die "a GitHub release for $tag already exists: https://github.com/$REPO/releases/tag/$tag"
+elif [[ "$release_err" != *"release not found"* && "$release_err" != *"HTTP 404"* ]]; then
+    die "could not check existing GitHub releases for $tag: $release_err"
 fi
 
 # Notes: the body of "## [X.Y.Z] - date" up to the next "## [" heading,
-# with leading and trailing blank lines trimmed.
-notes=$(git show "$tag:CHANGELOG.md" | awk -v v="$version" '
+# with leading and trailing blank lines trimmed. Drain stdin instead of
+# exiting early in awk so git show never receives SIGPIPE under pipefail.
+notes=$(git show "$commit:CHANGELOG.md" | awk -v v="$version" '
+    done { next }
     index($0, "## [" v "]") == 1 { found = 1; next }
-    found && /^## \[/ { exit }
+    found && /^## \[/ { found = 0; done = 1; next }
     found { print }
 ' | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')
 [[ -n "$notes" ]] || die "CHANGELOG.md at $tag has no notes under '## [$version]'"
@@ -102,13 +115,48 @@ if $check_images; then
     token=$(curl -fsS "https://ghcr.io/token?scope=repository:$IMAGE:pull" \
         | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])') \
         || die "could not get a GHCR pull token"
+    accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
     for t in "$version" "$version-gpu" "$version-cpu"; do
-        code=$(curl -s -o /dev/null -w '%{http_code}' \
+        manifest=$(curl -fsS \
             -H "Authorization: Bearer $token" \
-            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json' \
-            "https://ghcr.io/v2/$IMAGE/manifests/$t")
-        [[ "$code" == 200 ]] || die "ghcr.io/$IMAGE:$t is not published yet (HTTP $code); wait for the tag's build, or pass --skip-image-check"
-        echo "  image published: ghcr.io/$IMAGE:$t"
+            -H "Accept: $accept" \
+            "https://ghcr.io/v2/$IMAGE/manifests/$t") \
+            || die "ghcr.io/$IMAGE:$t is not published yet; wait for the tag's build, or pass --skip-image-check"
+        # Follow an OCI index / manifest list to the linux/amd64 image manifest,
+        # then read org.opencontainers.image.revision from its config blob.
+        config_digest=$(python3 -c '
+import json, sys
+m = json.load(sys.stdin)
+if "config" in m:
+    print("CONFIG " + m["config"]["digest"])
+elif "manifests" in m:
+    for item in m["manifests"]:
+        p = item.get("platform", {})
+        if p.get("os") == "linux" and p.get("architecture") == "amd64":
+            print("MANIFEST " + item["digest"])
+            sys.exit(0)
+    sys.exit(1)
+else:
+    sys.exit(1)
+' <<< "$manifest") || die "could not parse manifest for ghcr.io/$IMAGE:$t"
+        if [[ "$config_digest" == MANIFEST\ * ]]; then
+            img_manifest=$(curl -fsS \
+                -H "Authorization: Bearer $token" \
+                -H "Accept: $accept" \
+                "https://ghcr.io/v2/$IMAGE/manifests/${config_digest#MANIFEST }") \
+                || die "could not fetch linux/amd64 manifest for ghcr.io/$IMAGE:$t"
+            config_digest=$(python3 -c 'import json, sys; print("CONFIG " + json.load(sys.stdin)["config"]["digest"])' <<< "$img_manifest") \
+                || die "could not parse linux/amd64 manifest for ghcr.io/$IMAGE:$t"
+        fi
+        img_rev=$(curl -fsSL \
+            -H "Authorization: Bearer $token" \
+            "https://ghcr.io/v2/$IMAGE/blobs/${config_digest#CONFIG }" \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin).get("config", {}).get("Labels", {}).get("org.opencontainers.image.revision", ""))') \
+            || die "could not fetch image config for ghcr.io/$IMAGE:$t"
+        if [[ "$img_rev" != "$commit" ]]; then
+            die "ghcr.io/$IMAGE:$t was built from ${img_rev:-<unknown>}, not $tag ($commit); wait for the tag's build, or pass --skip-image-check"
+        fi
+        echo "  image published: ghcr.io/$IMAGE:$t (${img_rev:0:7})"
     done
 fi
 
