@@ -1,37 +1,41 @@
 name: Build and Publish Docker Image
 
+# Promote explicitly approved, immutable candidate digests built by
+# release-candidate.yml to public release tags without rebuilding. Both digests
+# are verified (existence, git tag commit revision, version label, and CPU/GPU
+# variant) BEFORE any public tag is updated, so a missing or invalid candidate
+# can never leave release aliases half-updated and a later candidate rerun can
+# never substitute an unvalidated GPU image.
 on:
-  push:
-    tags:
-      - "v*.*.*"
-
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Pushed git release tag (e.g. v0.13.0)"
+        required: true
+        type: string
+      cpu_digest:
+        description: "Smoke-tested CPU candidate digest (sha256:...)"
+        required: true
+        type: string
+      gpu_digest:
+        description: "Live-validated GPU candidate digest (sha256:...)"
+        required: true
+        type: string
 
 # One release at a time, never cancelled in flight. Releases share the
-# minor aliases (0.10, 0.10-cpu, ...), so two tags publishing at once could
-# interleave their CPU and GPU pushes and leave those aliases pointing at
-# different versions; cancelling could leave only some variant tags
-# published. GitHub keeps at most one run pending per group, so tag one
-# release at a time: a third tag pushed while one runs and one waits
-# replaces the waiting run, which must then be re-run.
+# minor aliases (0.10, 0.10-cpu, ...), so two promotions running at once could
+# interleave their CPU and GPU updates and leave those aliases pointing at
+# different versions.
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  # Build, smoke-test and push the CPU image in one job, so the image
-  # pushed is the one that was tested: the push step repeats the load
-  # step's inputs exactly, on the same builder, so every layer comes from
-  # that builder's cache instead of an independent rebuild on another
-  # runner. GitHub has no GPU runners, so the GPU image is validated by
-  # hand before release (see AGENTS.md) and only pushed after CPU passes.
-  cpu:
+  promote:
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -40,109 +44,103 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Validate release tag and resolve commit
+        id: ver
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: tag '${TAG}' must look like vX.Y.Z" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}" \
+            || { echo "error: tag '${TAG}' does not exist on origin; push it first" >&2; exit 1; }
+          commit=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          version="${TAG#v}"
+          minor="${version%.*}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "minor=${minor}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
 
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=semver,pattern={{version}},suffix=-cpu
-            type=semver,pattern={{major}}.{{minor}},suffix=-cpu
+      # Verify BOTH immutable digests before mutating any public tag.
+      - name: Preflight verify both candidate digests
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ github.repository }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          CPU_DIGEST: ${{ inputs.cpu_digest }}
+          GPU_DIGEST: ${{ inputs.gpu_digest }}
+        run: |
+          scripts/promote-image.sh \
+            --image "$IMAGE" \
+            --source-digest "$CPU_DIGEST" \
+            --expect-revision "$COMMIT" \
+            --expect-version "$VERSION" \
+            --expect-description "CPU" \
+            --verify-only
+          scripts/promote-image.sh \
+            --image "$IMAGE" \
+            --source-digest "$GPU_DIGEST" \
+            --expect-revision "$COMMIT" \
+            --expect-version "$VERSION" \
+            --expect-description "GPU" \
+            --verify-only
 
-      - name: Build CPU image for the smoke test
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: false
-          load: true
-          platforms: linux/amd64
-          tags: runpod-marimo:validate
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VARIANT=cpu
-            IMAGE_DESCRIPTION=Marimo notebook server for Runpod CPU pods
-            IMAGE_VERSION=${{ steps.meta.outputs.version }}
-          # Restores the default-branch cache written by cache-warm.yml —
-          # tag runs cannot see PR-scoped caches, only main's.
-          cache-from: type=gha,scope=cpu
-          cache-to: type=gha,mode=max,scope=cpu
+      - name: Promote validated CPU digest
+        id: cpu
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ github.repository }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          MINOR: ${{ steps.ver.outputs.minor }}
+          CPU_DIGEST: ${{ inputs.cpu_digest }}
+        run: |
+          scripts/promote-image.sh \
+            --image "$IMAGE" \
+            --source-digest "$CPU_DIGEST" \
+            --expect-revision "$COMMIT" \
+            --expect-version "$VERSION" \
+            --expect-description "CPU" \
+            "${VERSION}-cpu" "${MINOR}-cpu"
 
-      - name: Run CPU smoke tests
-        run: tests/ci-suites.sh runpod-marimo:validate
+      - name: Promote validated GPU digest
+        id: gpu
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ github.repository }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          MINOR: ${{ steps.ver.outputs.minor }}
+          GPU_DIGEST: ${{ inputs.gpu_digest }}
+        run: |
+          scripts/promote-image.sh \
+            --image "$IMAGE" \
+            --source-digest "$GPU_DIGEST" \
+            --expect-revision "$COMMIT" \
+            --expect-version "$VERSION" \
+            --expect-description "GPU" \
+            "${VERSION}" "${MINOR}" "${VERSION}-gpu" "${MINOR}-gpu"
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Summarize promoted digests
+        env:
+          REPO_LOWER: ${{ github.repository }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          MINOR: ${{ steps.ver.outputs.minor }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+          CPU_DIGEST: ${{ steps.cpu.outputs.digest }}
+          GPU_DIGEST: ${{ steps.gpu.outputs.digest }}
+        run: |
+          repo="${REPO_LOWER,,}"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Promoted release \`v${VERSION}\` (\`${COMMIT:0:7}\`)
 
-      # Same context, platform, labels, build-args and cache as the build
-      # above; only the tags and push differ, so the builder reuses the
-      # tested layers rather than rebuilding them.
-      - name: Push the tested CPU image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VARIANT=cpu
-            IMAGE_DESCRIPTION=Marimo notebook server for Runpod CPU pods
-            IMAGE_VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha,scope=cpu
-
-  gpu:
-    runs-on: ubuntu-latest
-    needs: cpu
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{version}},suffix=-gpu
-            type=semver,pattern={{major}}.{{minor}},suffix=-gpu
-
-      - name: Build and push Docker image (gpu)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VARIANT=gpu
-            IMAGE_DESCRIPTION=Marimo notebook server for Runpod GPU pods
-            IMAGE_VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha,scope=gpu
-          cache-to: type=gha,mode=max,scope=gpu
+          | Variant | Tags | Promoted digest |
+          |---|---|---|
+          | GPU | \`${VERSION}\`, \`${MINOR}\`, \`${VERSION}-gpu\`, \`${MINOR}-gpu\` | \`ghcr.io/${repo}@${GPU_DIGEST}\` |
+          | CPU | \`${VERSION}-cpu\`, \`${MINOR}-cpu\` | \`ghcr.io/${repo}@${CPU_DIGEST}\` |
+          EOF

@@ -33,11 +33,17 @@ TGZ=$(mktemp)
 trap 'rm -f "$TGZ"' EXIT
 tar -czf "$TGZ" -C "$REPO" tests
 
+# Unpack and run inside a unique per-invocation directory so concurrent runs
+# cannot collide and unrelated files in /tmp are never touched. The EXIT trap
+# cleans up that directory without altering the test suite's exit status.
 {
-    echo "set +H"
-    echo "base64 -d > /tmp/runpod-marimo-tests.tgz << '__B64_EOF__'"
+    cat <<'EOF'
+set +H
+_rdir=$(mktemp -d /tmp/runpod-marimo-tests.XXXXXX) || exit 1
+trap 'rm -rf -- "$_rdir"' EXIT
+base64 -d > "$_rdir/tests.tgz" << '__B64_EOF__'
+EOF
     base64 < "$TGZ" | fold -w 76
     echo "__B64_EOF__"
-    echo "rm -rf /tmp/tests && tar -xzf /tmp/runpod-marimo-tests.tgz -C /tmp/ && bash /tmp/tests/test-${VARIANT}.sh"
-    echo "exit"
+    echo "tar -xzf \"\$_rdir/tests.tgz\" -C \"\$_rdir\" && bash \"\$_rdir/tests/test-${VARIANT}.sh\"; exit \$?"
 } | ssh -o StrictHostKeyChecking=accept-new -tt "$TARGET"

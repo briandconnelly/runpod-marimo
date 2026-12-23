@@ -15,6 +15,7 @@ on:
       - Dockerfile
       - .dockerignore
       - start_marimo.sh
+      - seed_uv_cache.sh
       - marimo.toml
       - .github/workflows/cache-warm.yml
 

@@ -54,8 +54,8 @@ The script prints each file's remaining budget; read it before adding text to ei
 
 ## Releases
 
-Pushing a `v*.*.*` tag builds and publishes both variants to GHCR.
-Agents never push tags.
+Releases are published by promoting explicitly approved, immutable candidate digests built once by `.github/workflows/release-candidate.yml` (via `.github/workflows/docker-publish.yml`, `workflow_dispatch`), never by rebuilding on release.
+Agents never push tags or trigger release workflows.
 
 A release is a `chore(release): X.Y.Z` pull request that moves `[Unreleased]` into a dated section, backfills version lines that Renovate PRs skipped, and refreshes the tag examples in `README.md`, `README-gpu.md`, and `README-cpu.md`.
 
@@ -63,21 +63,24 @@ A release is a `chore(release): X.Y.Z` pull request that moves `[Unreleased]` in
 
 CI only smoke-tests the CPU variant (GitHub has no GPU runners), yet bare version tags resolve to the GPU variant — so the GPU image must be validated manually against a live pod before every release:
 
-1. Push the release-candidate image to a registry and launch a Runpod GPU pod from it.
-2. Confirm in the Runpod console that the pod's port 2971 reaches **Ready** and the marimo UI is reachable through the web proxy with the resolved access token. (Token auth once broke the proxy's readiness probe — see the 0.5.2 changelog entry — so this must be re-verified through the real proxy, not just with local curl.)
-3. Open and run a notebook in the browser (to verify the live WebSocket/kernel path through the proxy), then run `tests/run-remote.sh <ssh-target> gpu`. The headless sandbox-isolation and ctypes CUDA probes run automatically even without an open notebook; for a pre-release run, also confirm that the live sandbox-venv checks (`Sandbox isolation` and `live sandbox:` CUDA checks) ran rather than skipping, and read the printed summary for zero failures.
+1. After merging `chore(release): X.Y.Z` to `main`, run the **Build Release Candidate** workflow (`.github/workflows/release-candidate.yml`) on `main` with `version=X.Y.Z`. It builds and smoke-tests the CPU candidate, builds the GPU candidate, pushes both under run-unique `rc-<sha7>-run<id>-{cpu,gpu}` tags, and prints both immutable digests.
+2. Launch a Runpod GPU pod from the printed GPU candidate digest (`ghcr.io/briandconnelly/runpod-marimo@sha256:...`).
+3. Confirm in the Runpod console that the pod's port 2971 reaches **Ready** and the marimo UI is reachable through the web proxy with the resolved access token. (Token auth once broke the proxy's readiness probe — see the 0.5.2 changelog entry — so this must be re-verified through the real proxy, not just with local curl.)
+4. Open and run a notebook in the browser (to verify the live WebSocket/kernel path through the proxy), then run `tests/run-remote.sh <ssh-target> gpu`. The headless sandbox-isolation and ctypes CUDA probes run automatically even without an open notebook; for a pre-release run, also confirm that the live sandbox-venv checks (`Sandbox isolation` and `live sandbox:` CUDA checks) ran rather than skipping, and read the printed summary for zero failures.
+5. Tag that same commit `vX.Y.Z` and push the tag, then promote the exact validated CPU and GPU digests via `gh workflow run docker-publish.yml -f tag=vX.Y.Z -f cpu_digest=<cpu-digest> -f gpu_digest=<gpu-digest>` (which verifies both digests before updating any public tag).
+6. Run `scripts/release.sh --gpu-digest <gpu-digest> X.Y.Z` to verify the promoted tags match the validated GPU digest and publish the GitHub release.
 
 ## Validation
 
 No local Docker build is required for pull-request work; report the actual CI result, or say it is pending.
-CI builds both variants but smoke-tests only the CPU image, with ephemeral caches, so it does not cover GPU, the Runpod proxy, or the default persistent-cache cold boot.
+CI builds both variants and smoke-tests only the CPU image. Most suites use ephemeral caches, and CI also covers an offline cold boot on an empty default persistent cache, persistent-cache upgrades and interrupted-seed recovery, and denied-chown cache volumes; it still does not cover GPU, the Runpod proxy, or a real Runpod network volume.
 Docs-only PRs (`*.md`, `.gitignore`, `.claude/`, `renovate.json`) skip the build entirely; a green check there says nothing about the image.
 The `main` ruleset does not require status checks, so CI reports but does not block.
 
 Cheap checks to run before pushing:
 
 ```sh
-shellcheck -x -P SCRIPTDIR start_marimo.sh scripts/*.sh tests/*.sh
+shellcheck -x -P SCRIPTDIR start_marimo.sh seed_uv_cache.sh scripts/*.sh tests/*.sh
 hadolint Dockerfile
 ```
 

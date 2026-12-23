@@ -219,6 +219,12 @@ sandbox_venv() {
 }
 
 shared_tests() {
+    # Private scratch dir for probe outputs and token comparisons, removed on
+    # exit so neither success nor failure paths leave copies behind in /tmp.
+    _TEST_TMP=$(mktemp -d /tmp/runpod-marimo-smoke.XXXXXX)
+    chmod 700 "$_TEST_TMP"
+    trap 'rm -rf -- "${_TEST_TMP:-}"' EXIT
+
     section "Environment"
     echo "MARIMO_VERSION: ${MARIMO_VERSION:-<unset>}"
     local PREWARMED_VERSION="" EFFECTIVE_MARIMO_VERSION="" _marimo_ver_trimmed="${MARIMO_VERSION:-}"
@@ -556,8 +562,8 @@ shared_tests() {
     # The auth boundary itself is already covered by the 401/200 checks in
     # the HTTP endpoint section above; this asserts the skill's own script
     # picks up the exported token, which those cannot see.
-    local PAIR_OUT=/tmp/marimo-pair-probe.out
-    local PAIR_OUT_NOTOKEN=/tmp/marimo-pair-probe-notoken.out
+    local PAIR_OUT="$_TEST_TMP/marimo-pair-probe.out"
+    local PAIR_OUT_NOTOKEN="$_TEST_TMP/marimo-pair-probe-notoken.out"
     as_runpod "bash $SKILL_DIR/scripts/execute-code.sh --url http://localhost:2971 -c pass" \
         > "$PAIR_OUT" 2>&1 || true
     check "execute-code.sh authenticates via exported MARIMO_TOKEN" \
@@ -631,20 +637,24 @@ shared_tests() {
     # trailing whitespace that command substitution would strip.
     local TOKFILE=/home/runpod/.config/marimo/token
     local u
-    for u in root runpod; do
-        # shellcheck disable=SC2016  # $MARIMO_TOKEN must expand in the inner shell
-        su -l "$u" -c 'printf %s "$MARIMO_TOKEN"' > "/tmp/tok-login-$u" 2>/dev/null || true
-        # shellcheck disable=SC2016  # as above; -i is the interactive non-login path
-        su "$u" -c 'bash -ic "printf %s \"\$MARIMO_TOKEN\""' > "/tmp/tok-inter-$u" 2>/dev/null || true
-    done
+    (
+        umask 077
+        for u in root runpod; do
+            # shellcheck disable=SC2016  # $MARIMO_TOKEN must expand in the inner shell
+            su -l "$u" -c 'printf %s "$MARIMO_TOKEN"' > "$_TEST_TMP/tok-login-$u" 2>/dev/null || true
+            # shellcheck disable=SC2016  # as above; -i is the interactive non-login path
+            su "$u" -c 'bash -ic "printf %s \"\$MARIMO_TOKEN\""' > "$_TEST_TMP/tok-inter-$u" 2>/dev/null || true
+        done
+    )
     check "zz-pod-env.sh exports MARIMO_TOKEN" \
         grep -q '^export MARIMO_TOKEN=' "$ZZ_ENV"
     for u in root runpod; do
         check "$u login shell MARIMO_TOKEN matches the token file" \
-            cmp -s "/tmp/tok-login-$u" "$TOKFILE"
+            cmp -s "$_TEST_TMP/tok-login-$u" "$TOKFILE"
         check "$u interactive shell MARIMO_TOKEN matches the token file" \
-            cmp -s "/tmp/tok-inter-$u" "$TOKFILE"
+            cmp -s "$_TEST_TMP/tok-inter-$u" "$TOKFILE"
     done
+    rm -f -- "$_TEST_TMP"/tok-*
 
     # docker exec and the Runpod SSH proxy start non-login shells, which
     # never read /etc/profile.d: the tools must be on the container PATH,
@@ -667,18 +677,23 @@ shared_tests() {
     check "sudoers drop-in mode 0440"     eq "$(stat -c %a /etc/sudoers.d/runpod)" 440
 
     section "SSH setup"
-    if [[ -r /root/.ssh/authorized_keys ]]; then
+    local SSHD_DROPIN=/etc/ssh/sshd_config.d/50-runpod-marimo.conf
+    local RUNPOD_KEYS=/root/.ssh/authorized_keys.runpod
+    check "sshd drop-in configures managed AuthorizedKeysFile" \
+        grep -qF 'AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys.runpod' "$SSHD_DROPIN"
+    if [[ -r "$RUNPOD_KEYS" ]]; then
         local KEY_COUNT UNIQ_COUNT kt
-        KEY_COUNT=$(wc -l < /root/.ssh/authorized_keys | tr -d ' ')
-        UNIQ_COUNT=$(sort -u /root/.ssh/authorized_keys | wc -l | tr -d ' ')
-        check "authorized_keys non-empty"     test "$KEY_COUNT" -ge 1
-        check "authorized_keys no duplicates" test "$KEY_COUNT" -eq "$UNIQ_COUNT"
-        check "/run/sshd exists"              test -d /run/sshd
+        KEY_COUNT=$(wc -l < "$RUNPOD_KEYS" | tr -d ' ')
+        UNIQ_COUNT=$(sort -u "$RUNPOD_KEYS" | wc -l | tr -d ' ')
+        check "authorized_keys.runpod mode 0600"      eq "$(stat -c %a "$RUNPOD_KEYS")" 600
+        check "authorized_keys.runpod non-empty"      test "$KEY_COUNT" -ge 1
+        check "authorized_keys.runpod no duplicates"  test "$KEY_COUNT" -eq "$UNIQ_COUNT"
+        check "/run/sshd exists"                      test -d /run/sshd
         for kt in rsa ecdsa ed25519; do
-            check "host key $kt"              test -r "/etc/ssh/ssh_host_${kt}_key"
+            check "host key $kt"                      test -r "/etc/ssh/ssh_host_${kt}_key"
         done
     else
-        echo "  (no /root/.ssh/authorized_keys; PUBLIC_KEY was not provided)"
+        echo "  (no $RUNPOD_KEYS; PUBLIC_KEY was not provided)"
         # Host keys are generated per pod by start_marimo.sh when PUBLIC_KEY
         # is set. Keys baked into the image would be shared by every pod
         # running the same public tag.
