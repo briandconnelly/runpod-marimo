@@ -192,12 +192,18 @@ expect_refusal "failing pre_start" "Error: /pre_start.sh failed; aborting startu
 ssh-keygen -q -t ed25519 -N '' -f "$TMP/id_a"
 ssh-keygen -q -t ed25519 -N '' -f "$TMP/id_b"
 chmod 644 "$TMP/id_a"   # mounted read-only; copied to a 0600 root-owned file for ssh
-EXPECT_EXEC="install -m 600 /k /tmp/k && ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i /tmp/k root@localhost true" \
+EXPECT_EXEC="install -m 600 /k /tmp/k && ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i /tmp/k root@localhost 'hf --version && ty --version && uv python list --only-installed | grep -q \"3\\.13\" && test \"\$UV\" = /usr/local/bin/uv && test \"\$UV_PYTHON_INSTALL_DIR\" = /opt/uv-python'" \
     run_suite "PUBLIC_KEY starts sshd and authorizes every key" \
     -e "PUBLIC_KEY=$(cat "$TMP/id_b.pub")"$'\n'"$(cat "$TMP/id_a.pub")" \
     -v "$TMP/id_a:/k:ro"
 
 # ── Version override ─────────────────────────────────────────────────────────
+# An empty MARIMO_VERSION (easy to leave behind in Runpod's template env UI)
+# defaults to the prewarmed version and boots offline rather than passing
+# `marimo[mcp,lsp]==` to uvx.
+EXPECT_LOG_TEXT="MARIMO_VERSION is empty; defaulting to the prewarmed version" \
+    run_suite "empty MARIMO_VERSION defaults to prewarmed" \
+    --network none -e MARIMO_VERSION=
 # A runtime MARIMO_VERSION other than the prewarmed one downloads (network
 # on, default persistent cache) and still passes the full suite.
 EXPECT_LOG_TEXT="differs from the prewarmed" \
