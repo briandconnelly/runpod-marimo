@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `huggingface_hub` and `ty` are now installed using a throwaway `UV_CACHE_DIR` removed in the same `RUN` layer, keeping them out of the prewarmed `/home/runpod/.cache/uv` cache seeded onto workspace volumes on first boot (~57 MB / 465 fewer entries copied on seed, ~84 MB smaller unpacked image).
 - Moved the standalone CLI and `marimo-pair` installs in the Dockerfile below the Python, `uv` tool, and `marimo` prewarm layers, ordered by update frequency, so Renovate bumps to standalone CLIs reuse cached Python and marimo layers.
 - Added `--retry 3 --retry-delay 2 --connect-timeout 30` to Dockerfile `curl` downloads so transient upstream errors do not fail image builds.
+- `tests/test-gpu.sh` now runs the `ctypes` CUDA checks (`libcuda.so.1`, `libcudart`, `cuInit`, `cuDeviceGetCount`) headlessly via `uv run --offline --script` as `runpod` on every run instead of skipping them when no notebook is open; the live sandbox-venv checks still run as extra coverage when a notebook kernel is active.
 
 ### Fixed
 
