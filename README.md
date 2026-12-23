@@ -148,7 +148,7 @@ Harnesses other than Claude Code and Codex may scan different directories; point
 
 ## Building
 
-Images are built and published to [GitHub Container Registry](https://ghcr.io) automatically when a version tag (`v*.*.*`) is pushed.
+Release images are built as candidates, validated, and then promoted unchanged to their public tags on [GitHub Container Registry](https://ghcr.io); pushing a version tag does not publish anything by itself.
 
 To build locally:
 
