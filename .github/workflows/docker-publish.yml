@@ -71,13 +71,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=cpu
 
       - name: Run CPU smoke tests
-        run: |
-          docker run -d --name marimo-validate \
-            -v "$(pwd)/tests:/tests:ro" \
-            -e MARIMO_CACHE_DIR=/home/runpod/.cache \
-            runpod-marimo:validate
-          docker exec marimo-validate bash /tests/test-cpu.sh
-          docker rm -f marimo-validate
+        run: tests/ci-suites.sh runpod-marimo:validate
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
