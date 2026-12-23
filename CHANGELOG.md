@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow now runs the full `tests/ci-suites.sh` smoke-test suite before publishing GHCR tags instead of a single ephemeral-cache container, closing the gap between PR checks and release builds (which re-resolve from PyPI on tag push) and dumping container logs on failure.
+- Smoke tests now execute `hf --version` and `ty --version` as both `root` and `runpod` (rather than only checking `uv tool list`) and verify that the running marimo binary reports the requested `MARIMO_VERSION` and resolves overrides from `$UV_CACHE_DIR` instead of the prewarmed cache.
+
 ## [0.12.0] - 2026-12-21
 
 ### Changed
