@@ -206,6 +206,27 @@ _probe_runpod_writable "workspace" "$WORKSPACE"
 _probe_runpod_writable "UV_CACHE_DIR" "$UV_CACHE_DIR"
 _probe_runpod_writable "HF_HOME" "$HF_HOME"
 
+# Read the build-time prewarmed marimo version before _forward_env runs.
+# An empty MARIMO_VERSION (easy to leave behind in Runpod's template env
+# UI) would otherwise be forwarded as '' (clobbering runpod-env.sh) and
+# build `marimo[mcp,lsp]==`, crashing uvx with an opaque PEP 508 error.
+# Default it to the prewarmed version, matching every other blank optional
+# env var above.
+PREWARMED_VERSION=""
+if [[ -r /usr/local/share/runpod-marimo/prewarmed-marimo-version ]]; then
+    IFS= read -r PREWARMED_VERSION < /usr/local/share/runpod-marimo/prewarmed-marimo-version || true
+fi
+_marimo_ver_trimmed="${MARIMO_VERSION:-}"
+if [[ -z "${_marimo_ver_trimmed//[[:space:]]/}" ]]; then
+    if [[ -z "$PREWARMED_VERSION" ]]; then
+        echo "Error: MARIMO_VERSION is empty and no prewarmed version is recorded." >&2
+        exit 1
+    fi
+    export MARIMO_VERSION="$PREWARMED_VERSION"
+    echo "MARIMO_VERSION is empty; defaulting to the prewarmed version (${MARIMO_VERSION})."
+fi
+unset _marimo_ver_trimmed
+
 # Forward container environment variables to the runpod user's login shell.
 # `su -l` (used below) starts a clean login shell that discards the parent
 # process's environment. Env vars set by users when configuring their Runpod
@@ -417,10 +438,6 @@ MARIMO_ARGS="edit --host 0.0.0.0 --port 2971 ${AUTH_FLAG} ${ORIGIN_FLAG} --sandb
 # prewarmed; a runtime override resolves into UV_CACHE_DIR as before, where
 # it persists on the volume.
 UVX_CACHE_ARG=""
-PREWARMED_VERSION=""
-if [[ -r /usr/local/share/runpod-marimo/prewarmed-marimo-version ]]; then
-    IFS= read -r PREWARMED_VERSION < /usr/local/share/runpod-marimo/prewarmed-marimo-version || true
-fi
 
 # Seed the volume's uv cache from the image's prewarmed one (#116). The
 # launcher above runs from the prewarmed cache, but each notebook's --sandbox
