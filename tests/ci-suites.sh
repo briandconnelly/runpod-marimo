@@ -176,7 +176,7 @@ docker run --rm --network none --entrypoint "" -v "$CACHE_VOL:/workspace" "$IMAG
              "/workspace/.cache/uv/.runpod-marimo-seed.abandoned"
     touch -d "tomorrow" "/workspace/.cache/uv/${simple_bucket}/pypi/marimo.rkyv"
     touch -d "2 hours ago" "/workspace/.cache/uv/.runpod-marimo-seed.abandoned"
-    touch "/workspace/.cache/uv/.runpod-marimo-seeded-0.0.0-uv0.0.0"
+    touch -d "tomorrow" "/workspace/.cache/uv/.runpod-marimo-seeded-0.0.0-uv0.0.0"
     chown -R runpod:runpod /workspace
 '
 EXPECT_EXEC='test -f /workspace/.cache/uv/.runpod-marimo-seed-format-v2 && test ! -e /workspace/.cache/uv/.runpod-marimo-seed.abandoned && ! compgen -G "/workspace/.cache/uv/.runpod-marimo-seed.*" >/dev/null' \

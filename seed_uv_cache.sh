@@ -24,9 +24,10 @@
 # across versions:
 #   - On a cache upgraded from the legacy seeder (which did not preserve
 #     timestamps, identified by an existing `.runpod-marimo-seeded-*` marker
-#     without `.runpod-marimo-seed-format-v2`), existing simple-v* snapshots are
-#     refreshed once atomically so boot-time mtimes from an older image cannot
-#     block upgrading to a newer image built earlier than that boot.
+#     without `.runpod-marimo-seed-format-v2`), snapshots not modified after the
+#     newest legacy marker are refreshed once atomically so boot-time mtimes
+#     from an older image cannot block upgrading to a newer image built earlier
+#     than that boot, while snapshots refreshed online afterward stay intact.
 #   - Otherwise, a staged simple-v* snapshot replaces an existing cached one
 #     atomically via rename(2) only when strictly newer (-nt).
 
@@ -46,18 +47,27 @@ marker=$3
 exec 9>"$cache/.runpod-marimo-seed-lock"
 flock 9
 
-# Another pod sharing this cache may have completed seeding while we waited.
-if [[ -e "$marker" ]]; then
+# Another pod sharing this cache may have completed seeding and v2 format
+# migration while we waited.
+format_marker="$cache/.runpod-marimo-seed-format-v2"
+if [[ -e "$marker" && -e "$format_marker" ]]; then
     exit 0
 fi
 
 # Detect caches populated by the legacy seeder (which ran `cp -R` without
 # preserving build timestamps): an older image booted after a newer image was
-# built would otherwise have a newer mtime on stale simple-v* snapshots.
-format_marker="$cache/.runpod-marimo-seed-format-v2"
-legacy_cache=false
-if [[ ! -e "$format_marker" ]] && compgen -G "$cache/.runpod-marimo-seeded-*" >/dev/null; then
-    legacy_cache=true
+# built would otherwise have a newer mtime on stale simple-v* snapshots. Record
+# the newest legacy marker so only snapshots written at or before that seed run
+# are treated as legacy; snapshots refreshed later by online `uv` runs have
+# mtime > newest_legacy_marker and are preserved unless the image is even newer.
+newest_legacy_marker=""
+if [[ ! -e "$format_marker" ]]; then
+    for m in "$cache"/.runpod-marimo-seeded-*; do
+        [[ -e "$m" ]] || continue
+        if [[ -z "$newest_legacy_marker" || "$m" -nt "$newest_legacy_marker" ]]; then
+            newest_legacy_marker="$m"
+        fi
+    done
 fi
 
 # Sweep staging dirs abandoned by an interrupted boot after an hour.
@@ -88,13 +98,14 @@ _place() {
     mv -n -T -- "$1" "$cache/$1" 2>/dev/null || [[ -e "$cache/$1" || -L "$cache/$1" ]]
 }
 
-# Atomically replace a simple-index snapshot when upgrading from the legacy
-# seeder or when the staged copy is strictly newer than the cached one.
-# Same-filesystem rename(2) guarantees concurrent readers keep their open inode
-# or see the complete new file.
+# Atomically replace a simple-index snapshot when the staged copy is strictly
+# newer than the cached one, or when migrating a legacy-seeded snapshot that
+# was not refreshed online after the newest legacy seed marker. Same-filesystem
+# rename(2) guarantees concurrent readers keep their open inode or see the
+# complete new file.
 _place_simple() {
     if [[ -e "$cache/$1" || -L "$cache/$1" ]]; then
-        if [[ "$legacy_cache" == true || "$1" -nt "$cache/$1" ]]; then
+        if [[ "$1" -nt "$cache/$1" ]] || { [[ -n "$newest_legacy_marker" && ! "$cache/$1" -nt "$newest_legacy_marker" ]]; }; then
             mv -f -T -- "$1" "$cache/$1"
             return $?
         fi

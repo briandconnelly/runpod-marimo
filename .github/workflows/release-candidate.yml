@@ -65,6 +65,7 @@ jobs:
           tags: |
             type=raw,value=rc-${{ steps.ver.outputs.short_sha }}-run${{ github.run_id }}-cpu
           labels: |
+            org.opencontainers.image.description=Marimo notebook server for Runpod CPU pods
             org.opencontainers.image.version=${{ steps.ver.outputs.version }}
 
       - name: Build CPU candidate for smoke tests
@@ -142,6 +143,7 @@ jobs:
           tags: |
             type=raw,value=rc-${{ needs.cpu.outputs.short_sha }}-run${{ github.run_id }}-gpu
           labels: |
+            org.opencontainers.image.description=Marimo notebook server for Runpod GPU pods
             org.opencontainers.image.version=${{ needs.cpu.outputs.version }}
 
       - name: Build and push GPU candidate

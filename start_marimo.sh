@@ -480,7 +480,8 @@ if [[ -n "$PREWARMED_VERSION" && -n "$UV_VERSION_SEED" && -d "$PREWARMED_CACHE" 
     # Keyed on uv's version too: a uv upgrade can move a bucket to a new
     # format (wheels-v7 -> wheels-v8), which an older seed never copied.
     SEED_MARKER="$UV_CACHE_DIR/.runpod-marimo-seeded-${PREWARMED_VERSION}-uv${UV_VERSION_SEED}"
-    if [[ ! -e "$SEED_MARKER" ]]; then
+    SEED_FORMAT_MARKER="$UV_CACHE_DIR/.runpod-marimo-seed-format-v2"
+    if [[ ! -e "$SEED_MARKER" || ! -e "$SEED_FORMAT_MARKER" ]]; then
         echo "Seeding ${UV_CACHE_DIR} from the image's prewarmed uv cache (once per image marimo and uv version)..."
         SEED_CMD=$(printf '%q ' "$SEED_SCRIPT" "$PREWARMED_CACHE" "$UV_CACHE_DIR" "$SEED_MARKER")
         if su -l runpod -c "$SEED_CMD"; then

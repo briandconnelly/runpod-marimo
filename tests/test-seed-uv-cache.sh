@@ -152,21 +152,36 @@ fi
 uv sync --cache-dir "$TMP/vol" --default-index "$INDEX_URL" --offline --script "$TMP/nb2.py" >/dev/null 2>&1
 
 # 3. Legacy cache whose stale simple-v* has a LATER mtime than the upgraded
-# image (legacy seeder copied without --preserve=timestamps, so a boot on Dec 28
-# gave an older image's snapshot a newer mtime than a newer image built Dec 25).
+# image (legacy seeder copied without --preserve=timestamps, then touched its
+# marker at the end of the same boot). Also verifies migration still runs when
+# the version marker itself already exists (e.g. a bugfix release keeping the
+# same marimo/uv versions) because .runpod-marimo-seed-format-v2 is absent.
 mkdir -p "$TMP/vol_legacy"
 for b in "$TMP/c_old"/{archive-v0,wheels-v*,simple-v*,sdists-v*,interpreter-v*}; do
     [[ -d "$b" ]] || continue
     cp -R -- "$b" "$TMP/vol_legacy/"
 done
 find "$TMP/vol_legacy"/simple-v* -type f -exec touch -d '2026-01-01 00:00:00 UTC' {} +
-touch "$TMP/vol_legacy/.runpod-marimo-seeded-0.0.0-uv0.0.0"
-# No .runpod-marimo-seed-format-v2 -> treated as legacy and refreshed once.
-"$SEED_SCRIPT" "$TMP/c_new" "$TMP/vol_legacy" "$TMP/vol_legacy/.runpod-marimo-seeded-upgraded"
+touch -d '2026-01-01 00:00:05 UTC' "$TMP/vol_legacy/.runpod-marimo-seeded-samever"
+# Same version marker already exists, but no .runpod-marimo-seed-format-v2 ->
+# must still migrate and refresh the legacy snapshot.
+"$SEED_SCRIPT" "$TMP/c_new" "$TMP/vol_legacy" "$TMP/vol_legacy/.runpod-marimo-seeded-samever"
 test -f "$TMP/vol_legacy/.runpod-marimo-seed-format-v2"
-test -f "$TMP/vol_legacy/.runpod-marimo-seeded-upgraded"
 uv sync --cache-dir "$TMP/vol_legacy" --default-index "$INDEX_URL" --offline --script "$TMP/nb2.py" >/dev/null 2>&1
 uv sync --cache-dir "$TMP/vol_legacy" --default-index "$INDEX_URL" --offline --script "$TMP/nb1.py" >/dev/null 2>&1
+
+# 3b. Legacy cache where an online uv run refreshed simple-v* AFTER the legacy
+# seed marker was written: migration must preserve the online-refreshed file.
+mkdir -p "$TMP/vol_legacy_online"
+for b in "$TMP/c_new"/{archive-v0,wheels-v*,simple-v*,sdists-v*,interpreter-v*}; do
+    [[ -d "$b" ]] || continue
+    cp -R -- "$b" "$TMP/vol_legacy_online/"
+done
+touch -d '2026-01-01 00:00:00 UTC' "$TMP/vol_legacy_online/.runpod-marimo-seeded-0.0.0-uv0.0.0"
+find "$TMP/vol_legacy_online"/simple-v* -type f -exec touch -d '2026-01-02 00:00:00 UTC' {} +
+"$SEED_SCRIPT" "$TMP/c_old" "$TMP/vol_legacy_online" "$TMP/vol_legacy_online/.runpod-marimo-seeded-old"
+test -f "$TMP/vol_legacy_online/.runpod-marimo-seed-format-v2"
+uv sync --cache-dir "$TMP/vol_legacy_online" --default-index "$INDEX_URL" --offline --script "$TMP/nb2.py" >/dev/null 2>&1
 
 # 4. Volume populated online (no legacy .runpod-marimo-seeded-* marker) with a
 # fresher simple-v* snapshot must NOT be downgraded by an older image.
