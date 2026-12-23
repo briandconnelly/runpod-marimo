@@ -248,6 +248,11 @@ shared_tests() {
     check "huggingface_hub installed as tool" output_has -i 'huggingface-hub' as_runpod 'uv tool list'
     check "ty installed as tool"              output_has -w 'ty' as_runpod 'uv tool list'
     check "marimo NOT installed as tool"      not output_has -w 'marimo' as_runpod 'uv tool list'
+    for cmd in "hf --version" "ty --version"; do
+        # shellcheck disable=SC2086  # $cmd is a fixed "tool flag" pair
+        check "$cmd runs as root"   output_has -E '[0-9]+\.[0-9]+\.[0-9]+' $cmd
+        check "$cmd runs as runpod" output_has -E '[0-9]+\.[0-9]+\.[0-9]+' as_runpod "$cmd"
+    done
 
     section "HTTP endpoint"
     # This section runs BEFORE the process checks: its retry loop is the
@@ -386,26 +391,37 @@ shared_tests() {
     # Nothing above catches this: marimo starts fine and serves /health, and
     # the failure surfaces only as an ImportError in the logs when the MCP
     # client connects.
+    local MARIMO_BIN="" PREWARMED_VERSION=""
     if [[ -n "$MARIMO_PID" ]]; then
-        local MARIMO_BIN MARIMO_ENV_PY
+        local MARIMO_ENV_DIR MARIMO_ENV_PY MARIMO_ENV_CLI
         MARIMO_BIN=$(tr '\0' '\n' < /proc/"$MARIMO_PID"/cmdline | head -1)
-        MARIMO_ENV_PY="$(dirname "$(dirname "$MARIMO_BIN")")/bin/python"
+        MARIMO_ENV_DIR=$(dirname "$(dirname "$MARIMO_BIN")")
+        MARIMO_ENV_PY="${MARIMO_ENV_DIR}/bin/python"
+        MARIMO_ENV_CLI="${MARIMO_ENV_DIR}/bin/marimo"
         check "marimo tool env python exists" test -x "$MARIMO_ENV_PY"
         # #50: the launcher reads the image's prewarmed cache via
         # `uvx --cache-dir`, whatever UV_CACHE_DIR is, so first boot on an
         # empty volume needs no download. Only when MARIMO_VERSION is the
         # prewarmed version; a runtime override resolves into UV_CACHE_DIR.
-        local PREWARMED_VERSION=""
         IFS= read -r PREWARMED_VERSION < /usr/local/share/runpod-marimo/prewarmed-marimo-version 2>/dev/null || true
         check "prewarmed marimo version recorded" test -n "$PREWARMED_VERSION"
+        local LAUNCHER_PID LAUNCHER_ARGS
+        LAUNCHER_PID=$(ps -o ppid= -p "$MARIMO_PID" | tr -d ' ')
+        LAUNCHER_ARGS=" $(tr '\0' ' ' < /proc/"$LAUNCHER_PID"/cmdline 2>/dev/null) "
+        if [[ -n "${MARIMO_VERSION:-}" ]]; then
+            local MARIMO_CLI_Q RUNNING_MARIMO_VERSION
+            MARIMO_CLI_Q=$(printf '%q' "$MARIMO_ENV_CLI")
+            RUNNING_MARIMO_VERSION=$(as_runpod "$MARIMO_CLI_Q --version" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+            check "running marimo reports version $MARIMO_VERSION" \
+                eq "$RUNNING_MARIMO_VERSION" "$MARIMO_VERSION"
+            check "launcher requested marimo[mcp,lsp]==$MARIMO_VERSION" \
+                has_substr "$LAUNCHER_ARGS" " marimo[mcp,lsp]==${MARIMO_VERSION} "
+        fi
         if [[ -n "$PREWARMED_VERSION" && "$PREWARMED_VERSION" == "${MARIMO_VERSION:-}" ]]; then
             check "marimo env comes from the prewarmed cache" \
                 has_prefix "$MARIMO_BIN" /home/runpod/.cache/uv/
             # A stale cached index made the prewarmed launch need PyPI anyway;
             # the launcher (marimo's parent) must run --offline.
-            local LAUNCHER_PID LAUNCHER_ARGS
-            LAUNCHER_PID=$(ps -o ppid= -p "$MARIMO_PID" | tr -d ' ')
-            LAUNCHER_ARGS=" $(tr '\0' ' ' < /proc/"$LAUNCHER_PID"/cmdline 2>/dev/null) "
             check "prewarmed launcher runs uvx --offline" has_substr "$LAUNCHER_ARGS" ' --offline '
         fi
         check "mcp streamable-http client importable" \
@@ -436,6 +452,14 @@ shared_tests() {
         check "marimo has HF_HOME set"      test -n "$MARIMO_ENV_HF"
         if [[ -n "$MARIMO_ENV_UV" ]]; then
             check "UV_CACHE_DIR usable by runpod" _probe_dir_as_runpod "$MARIMO_ENV_UV"
+            if [[ -n "$PREWARMED_VERSION" && -n "${MARIMO_VERSION:-}" && "$PREWARMED_VERSION" != "$MARIMO_VERSION" ]]; then
+                check "override marimo env resolves from UV_CACHE_DIR" \
+                    has_prefix "$MARIMO_BIN" "$MARIMO_ENV_UV/"
+                if [[ ! "$MARIMO_ENV_UV" -ef /home/runpod/.cache/uv ]]; then
+                    check "override marimo env does not use the prewarmed cache" \
+                        not has_prefix "$MARIMO_BIN" /home/runpod/.cache/uv/
+                fi
+            fi
             if [[ ! "$MARIMO_ENV_UV" -ef /home/runpod/.cache/uv ]]; then
                 local seeded_version=""
                 IFS= read -r seeded_version < /usr/local/share/runpod-marimo/prewarmed-marimo-version 2>/dev/null || true
