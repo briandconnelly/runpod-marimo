@@ -348,16 +348,22 @@ RUN printf '%s\n' \
 # PATH: the uv tools (hf, ty) live in /home/runpod/.local/bin; putting it
 # on the container PATH covers `docker exec` and other non-login shells.
 #
-# NOTE: Docker ENV is not inherited by login shells (su -l). We write
-# UV, UV_PYTHON_INSTALL_DIR and PATH to /etc/profile.d/ so they are
-# available to all login shells as well. MARIMO_VERSION is added to the
-# same file after the tools, next to its ARG (see the warm-up below).
+# NOTE: Docker ENV is not inherited by login shells (su -l) or by
+# non-interactive direct SSH sessions (`ssh root@<pod> <cmd>`), where sshd
+# strips Docker ENV, /etc/profile.d is not sourced, and .bashrc returns
+# early. Write UV, UV_PYTHON_INSTALL_DIR and PATH to /etc/profile.d/ for
+# login shells AND to /etc/environment (loaded by pam_env.so for sshd and
+# su) so `hf`, `ty` and `uv` work over non-interactive SSH as well.
+# MARIMO_VERSION is added to runpod-env.sh after the tools, next to its
+# ARG (see the warm-up below).
 ENV UV=/usr/local/bin/uv \
     UV_PYTHON_INSTALL_DIR=/opt/uv-python \
     PATH=/home/runpod/.local/bin:${PATH}
-# hadolint ignore=SC2016  # $PATH must stay literal for the profile script
+# hadolint ignore=SC2016  # $PATH must stay literal in runpod-env.sh (expanded for /etc/environment)
 RUN printf 'export UV=/usr/local/bin/uv\nexport UV_PYTHON_INSTALL_DIR=/opt/uv-python\nexport PATH="/home/runpod/.local/bin:$PATH"\n' \
-        > /etc/profile.d/runpod-env.sh
+        > /etc/profile.d/runpod-env.sh && \
+    printf 'PATH="%s"\nUV=/usr/local/bin/uv\nUV_PYTHON_INSTALL_DIR=/opt/uv-python\n' "$PATH" \
+        > /etc/environment
 
 # ── Python ───────────────────────────────────────────────────────────────────
 # uv manages CPython; no system python3 is installed. PYTHON_VERSION is
