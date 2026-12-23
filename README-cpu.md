@@ -7,7 +7,7 @@ Source: [GitHub](https://github.com/briandconnelly/runpod-marimo) · [Report a b
 ## Reproducible notebooks by design
 
 Marimo is launched with [`--sandbox`](https://docs.marimo.io/guides/package_management/inlining_dependencies/), so each notebook runs in its own isolated `uv` environment built from its [PEP 723](https://peps.python.org/pep-0723/) inline script metadata.
-Packages installed through marimo's package manager are written into the notebook's header, so it carries its own dependency list and runs identically on any machine with `uv`.
+Packages installed through marimo's package manager are written into the notebook's header, so it carries its own dependency list and runs portably on any machine with `uv`.
 
 No domain packages are pre-installed — not even marimo's `recommended` extras (pandas, polars, matplotlib).
 Pre-installing them would allow imports that work in the pod but leave no record in the notebook.

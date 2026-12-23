@@ -7,12 +7,14 @@
 #
 # Run as yourself (not an agent bot identity): it creates a public release.
 #
-#   scripts/release.sh [--dry-run] [--skip-image-check] [VERSION]
+#   scripts/release.sh [--dry-run] [--skip-image-check] [--gpu-digest DIGEST] [VERSION]
 #
-#   VERSION             e.g. 0.10.2 or v0.10.2; defaults to the newest
-#                       version section in the local CHANGELOG.md
-#   --dry-run           run every check and print the notes; publish nothing
-#   --skip-image-check  don't require the GHCR images to be published first
+#   VERSION              e.g. 0.10.2 or v0.10.2; defaults to the newest
+#                        version section in the local CHANGELOG.md
+#   --gpu-digest DIGEST  require the published bare and -gpu tags to resolve to
+#                        this exact sha256:... digest (the validated GPU RC)
+#   --dry-run            run every check and print the notes; publish nothing
+#   --skip-image-check   don't require the GHCR images to be published first
 
 set -euo pipefail
 
@@ -23,17 +25,29 @@ die() { echo "error: $*" >&2; exit 1; }
 
 dry_run=false
 check_images=true
+expect_gpu_digest=""
 version=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) dry_run=true ;;
         --skip-image-check) check_images=false ;;
-        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --gpu-digest)
+            [[ $# -ge 2 ]] || die "--gpu-digest requires a sha256:... argument"
+            expect_gpu_digest="$2"
+            [[ "$expect_gpu_digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+                || die "--gpu-digest must look like sha256:<64 hex chars>; got '$expect_gpu_digest'"
+            shift
+            ;;
+        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) die "unknown option '$1' (see --help)" ;;
         *) [[ -z "$version" ]] || die "only one VERSION allowed"; version="$1" ;;
     esac
     shift
 done
+
+if [[ -n "$expect_gpu_digest" ]] && ! $check_images; then
+    die "--gpu-digest cannot be combined with --skip-image-check"
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 for cmd in git gh curl python3; do
@@ -117,17 +131,22 @@ if $check_images; then
         | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])') \
         || die "could not get a GHCR pull token"
     accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+    bare_digest=""
+    gpu_digest=""
+    manifest_tmp=$(mktemp)
+    trap 'rm -f "$manifest_tmp"' EXIT
     for t in "$version" "$version-gpu" "$version-cpu"; do
-        manifest=$(curl -fsS \
+        curl -fsS -o "$manifest_tmp" \
             -H "Authorization: Bearer $token" \
             -H "Accept: $accept" \
-            "https://ghcr.io/v2/$IMAGE/manifests/$t") \
+            "https://ghcr.io/v2/$IMAGE/manifests/$t" \
             || die "ghcr.io/$IMAGE:$t is not published yet; wait for the tag's build, or pass --skip-image-check"
+        tag_digest=$(python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$manifest_tmp")
         # Follow an OCI index / manifest list to the linux/amd64 image manifest,
         # then read org.opencontainers.image.revision from its config blob.
         config_digest=$(python3 -c '
 import json, sys
-m = json.load(sys.stdin)
+m = json.load(open(sys.argv[1]))
 if "config" in m:
     print("CONFIG " + m["config"]["digest"])
 elif "manifests" in m:
@@ -139,7 +158,7 @@ elif "manifests" in m:
     sys.exit(1)
 else:
     sys.exit(1)
-' <<< "$manifest") || die "could not parse manifest for ghcr.io/$IMAGE:$t"
+' "$manifest_tmp") || die "could not parse manifest for ghcr.io/$IMAGE:$t"
         if [[ "$config_digest" == MANIFEST\ * ]]; then
             img_manifest=$(curl -fsS \
                 -H "Authorization: Bearer $token" \
@@ -157,8 +176,18 @@ else:
         if [[ "$img_rev" != "$commit" ]]; then
             die "ghcr.io/$IMAGE:$t was built from ${img_rev:-<unknown>}, not $tag ($commit); wait for the tag's build, or pass --skip-image-check"
         fi
-        echo "  image published: ghcr.io/$IMAGE:$t (${img_rev:0:7})"
+        [[ "$t" == "$version" ]] && bare_digest="$tag_digest"
+        [[ "$t" == "$version-gpu" ]] && gpu_digest="$tag_digest"
+        echo "  image published: ghcr.io/$IMAGE:$t (${img_rev:0:7}, ${tag_digest:0:19}...)"
     done
+    rm -f "$manifest_tmp"
+    trap - EXIT
+    if [[ "$bare_digest" != "$gpu_digest" ]]; then
+        die "ghcr.io/$IMAGE:$version ($bare_digest) and ghcr.io/$IMAGE:$version-gpu ($gpu_digest) do not resolve to the same digest"
+    fi
+    if [[ -n "$expect_gpu_digest" && "$gpu_digest" != "$expect_gpu_digest" ]]; then
+        die "ghcr.io/$IMAGE:$version-gpu digest ($gpu_digest) does not match expected --gpu-digest ($expect_gpu_digest)"
+    fi
 fi
 
 if $dry_run; then

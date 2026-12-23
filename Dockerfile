@@ -448,8 +448,18 @@ COPY marimo.toml /home/runpod/.config/marimo/marimo.toml
 RUN chown runpod:runpod /home/runpod/.config/marimo/marimo.toml
 
 # ── Startup ──────────────────────────────────────────────────────────────────
+# Keep template-managed PUBLIC_KEY entries in a separate AuthorizedKeysFile so
+# startup can replace them atomically on every boot (revoking removed keys)
+# without touching manual keys in /root/.ssh/authorized_keys. Ubuntu 24.04's
+# /etc/ssh/sshd_config includes /etc/ssh/sshd_config.d/*.conf at the top, where
+# first match wins.
+RUN mkdir -p /etc/ssh/sshd_config.d /usr/local/lib/runpod-marimo && \
+    printf 'AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys.runpod\n' \
+        > /etc/ssh/sshd_config.d/50-runpod-marimo.conf && \
+    chmod 0644 /etc/ssh/sshd_config.d/50-runpod-marimo.conf
+COPY seed_uv_cache.sh /usr/local/lib/runpod-marimo/seed_uv_cache.sh
 COPY start_marimo.sh /start_marimo.sh
-RUN chmod +x /start_marimo.sh
+RUN chmod +x /start_marimo.sh /usr/local/lib/runpod-marimo/seed_uv_cache.sh
 
 EXPOSE 2971
 

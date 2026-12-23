@@ -21,10 +21,10 @@ The [GPU](README-gpu.md) and [CPU](README-cpu.md) variants each have a dedicated
 
 ## Reproducible notebooks by design
 
-This image is designed so that every notebook is fully self-contained and reproducible anywhere.
+This image is designed so that every notebook declares its own dependencies and stays portable across machines.
 
 Marimo is launched with [`--sandbox`](https://docs.marimo.io/guides/package_management/inlining_dependencies/), which runs each notebook in its own isolated `uv` environment built from the notebook's [PEP 723](https://peps.python.org/pep-0723/) inline script metadata.
-When you install a package through marimo's built-in package manager, it is written directly into the notebook's header — the notebook carries its own dependency list and will run identically on any machine with `uv` installed.
+When you install a package through marimo's built-in package manager, it is written directly into the notebook's header — the notebook carries its own dependency list and can run on any machine with `uv` installed without relying on packages pre-installed in the pod. (For stricter reproducibility across machines or over time, pin exact versions in the notebook's header and note any Python, OS, or CUDA requirements.)
 
 This image also intentionally does **not** include marimo's `recommended` extras (polars, pandas, matplotlib, etc.).
 Pre-installing packages would allow imports that work in the pod but have no record in the notebook, silently breaking reproducibility everywhere else.
@@ -49,7 +49,7 @@ The `uv` and Hugging Face caches also take up Container Disk space, so size it f
 
 `uv`'s sandbox cache (`UV_CACHE_DIR`) and the Hugging Face hub cache (`HF_HOME`) default to `$MARIMO_WORKSPACE/.cache/uv` and `$MARIMO_WORKSPACE/.cache/huggingface`, so downloaded notebook dependencies and models persist on the volume alongside the notebooks.
 marimo itself always launches from the image's prewarmed cache at `/home/runpod/.cache/uv`, so the first boot on a fresh volume needs no download (and no network) to start marimo; only an overridden `MARIMO_VERSION` is downloaded, once, into `UV_CACHE_DIR`.
-Notebook sandboxes, by contrast, build from `UV_CACHE_DIR`, so before launch startup seeds it with the package wheels from the image's prewarmed cache. The first notebook opened on a fresh volume then installs marimo and its dependencies from local wheels instead of re-downloading them (uv may still check the index for newer metadata). Seeding runs once per image marimo and uv version (recorded by a `.runpod-marimo-seeded-<marimo>-uv<uv>` marker in the cache; delete it to seed again), never replaces existing cache entries, and on failure only warns, leaving sandboxes to download as before. It does not affect reproducibility: a cache makes nothing importable, and a sandbox still installs exactly what the notebook's header declares.
+Notebook sandboxes, by contrast, build from `UV_CACHE_DIR`, so before launch startup seeds it with the package wheels from the image's prewarmed cache. The first notebook opened on a fresh volume then installs marimo and its dependencies from local wheels instead of re-downloading them (uv may still check the index for newer metadata). Seeding runs once per image marimo and uv version (recorded by a `.runpod-marimo-seeded-<marimo>-uv<uv>` marker in the cache; delete it to seed again), preserves existing wheels and archives, atomically refreshes older `simple-v*` PyPI index snapshots when an upgraded image has a newer one, and on failure only warns, leaving sandboxes to download as before. It does not affect reproducibility: a cache makes nothing importable, and a sandbox still installs exactly what the notebook's header declares.
 
 ### Opting out of persistent caches
 
@@ -94,7 +94,7 @@ The pod is single-tenant, so this matches the access the console already grants;
 `start_marimo.sh` runs as `root` and, before launching marimo, does the following in order:
 
 1. **`/pre_start.sh`**, if the file exists, runs with `bash` (it need not be executable) before SSH and any other setup. A non-zero exit aborts startup: the container exits with `Error: /pre_start.sh failed; aborting startup.`
-2. **SSH**, if `PUBLIC_KEY` is set (Runpod sets it from the SSH keys on your account). Each newline-separated key in it is added to `/root/.ssh/authorized_keys` (once; restarts do not duplicate keys), any missing SSH host key is generated, and `sshd` starts. SSH logs in as `root`. A failure in this step aborts startup, since a pod launched with `PUBLIC_KEY` is expected to accept SSH. Without `PUBLIC_KEY`, `sshd` does not start.
+2. **SSH**, if `PUBLIC_KEY` is set (Runpod sets it from the SSH keys on your account). Each newline-separated key in it is written atomically to `/root/.ssh/authorized_keys.runpod` (deduplicated and replaced on every start so removing a key from `PUBLIC_KEY` revokes it across restarts, while manually added keys in `/root/.ssh/authorized_keys` remain untouched), any missing SSH host key is generated, and `sshd` starts. SSH logs in as `root`. A failure in this step aborts startup, since a pod launched with `PUBLIC_KEY` is expected to accept SSH. Without `PUBLIC_KEY`, any previous `/root/.ssh/authorized_keys.runpod` is removed and `sshd` does not start. *(Note: images through 0.12.0 appended `PUBLIC_KEY` entries directly to `/root/.ssh/authorized_keys`; if you upgrade an existing pod with a persistent `/root/.ssh`, prune any old `PUBLIC_KEY` lines from `/root/.ssh/authorized_keys` once so removed keys cannot remain authorized there.)*
 3. Workspace, cache and environment-forwarding setup.
 4. **`/post_start.sh`**, if the file exists, runs with `bash` after that setup and before marimo starts. A non-zero exit only logs `Warning: /post_start.sh failed; continuing to start marimo.`, so a broken hook cannot keep the notebook server down.
 

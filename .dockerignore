@@ -1,6 +1,6 @@
-# Only the Dockerfile, start_marimo.sh and marimo.toml are COPY'd into the
-# image. Everything else is excluded so the build context stays small and
-# a docs or test edit cannot invalidate a layer.
+# Only the Dockerfile, start_marimo.sh, seed_uv_cache.sh and marimo.toml are
+# COPY'd into the image. Everything else is excluded so the build context stays
+# small and a docs or test edit cannot invalidate a layer.
 .git
 .github
 .claude

@@ -21,7 +21,9 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/common.sh"
 
 TMP=$(mktemp -d)
-trap 'docker rm -f marimo-ci >/dev/null 2>&1; rm -rf -- "$TMP"' EXIT
+SSH_VOL="marimo-ci-ssh-$$"
+CACHE_VOL="marimo-ci-cache-$$"
+trap 'docker rm -f marimo-ci >/dev/null 2>&1; docker volume rm -f "$SSH_VOL" "$CACHE_VOL" >/dev/null 2>&1; rm -rf -- "$TMP"' EXIT
 
 group()    { if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::group::$*"; else section "$*"; fi; }
 endgroup() { if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::endgroup::"; fi; }
@@ -43,6 +45,8 @@ run_suite_raw() {
         echo "--- docker logs marimo-ci ---"; docker logs marimo-ci 2>&1 | tail -n 100
         exit 1
     }
+    check "smoke test leaves no scratch, token, or probe files in /tmp" \
+        docker exec marimo-ci bash -c '! compgen -G "/tmp/runpod-marimo-smoke.*" >/dev/null && ! compgen -G "/tmp/tok-*" >/dev/null && ! compgen -G "/tmp/marimo-pair-probe*" >/dev/null'
     docker logs marimo-ci > "$TMP/suite.log" 2>&1
     if [[ "${EXPECT_CHOWN_WARNINGS:-false}" == true ]]; then
         for dir in /workspace /workspace/.cache /workspace/.cache/uv /workspace/.cache/huggingface; do
@@ -148,6 +152,37 @@ expect_refusal "MARIMO_DISABLE_AUTH=true" "Error: MARIMO_DISABLE_AUTH is no long
 EXPECT_EXEC='! compgen -G "/home/runpod/.cache/uv/wheels-v*/pypi/huggingface-hub" >/dev/null && ! compgen -G "/home/runpod/.cache/uv/wheels-v*/pypi/ty" >/dev/null && su -l runpod -c "hf --version && ty --version"' \
     run_suite_raw "first boot on an empty persistent cache, no network" \
     --network none
+# Unit tests for seed_uv_cache.sh: upgrade from an older simple-v* snapshot,
+# preservation of a newer snapshot when an older image shares the volume, and
+# recovery from an interrupted seed with an abandoned staging directory.
+group "unit: seed_uv_cache.sh"
+check "seed_uv_cache.sh upgrade and recovery unit tests" \
+    docker run --rm --network none --entrypoint "" \
+        -v "$SCRIPT_DIR:/tests:ro" \
+        "$IMAGE" bash /tests/test-seed-uv-cache.sh
+endgroup
+# Simulate upgrading an image onto a persistent volume that already holds a
+# legacy seed marker (no .runpod-marimo-seed-format-v2), an abandoned staging
+# dir (>60m old), and a stale simple-v*/pypi/marimo.rkyv whose mtime is LATER
+# than the new image's build time (as produced by the legacy non-timestamp-
+# preserving seeder): startup must refresh the simple index and still build a
+# notebook sandbox offline.
+docker volume rm -f "$CACHE_VOL" >/dev/null 2>&1
+docker volume create "$CACHE_VOL" >/dev/null
+docker run --rm --network none --entrypoint "" -v "$CACHE_VOL:/workspace" "$IMAGE" bash -c '
+    set -euo pipefail
+    simple_bucket=$(basename -- "$(ls -d /home/runpod/.cache/uv/simple-v* | head -n 1)")
+    mkdir -p "/workspace/.cache/uv/${simple_bucket}/pypi" \
+             "/workspace/.cache/uv/.runpod-marimo-seed.abandoned"
+    touch -d "tomorrow" "/workspace/.cache/uv/${simple_bucket}/pypi/marimo.rkyv"
+    touch -d "2 hours ago" "/workspace/.cache/uv/.runpod-marimo-seed.abandoned"
+    touch "/workspace/.cache/uv/.runpod-marimo-seeded-0.0.0-uv0.0.0"
+    chown -R runpod:runpod /workspace
+'
+EXPECT_EXEC='test -f /workspace/.cache/uv/.runpod-marimo-seed-format-v2 && test ! -e /workspace/.cache/uv/.runpod-marimo-seed.abandoned && ! compgen -G "/workspace/.cache/uv/.runpod-marimo-seed.*" >/dev/null' \
+    run_suite_raw "persistent cache upgrade refreshes stale legacy simple-v* offline" \
+    --network none -v "$CACHE_VOL:/workspace"
+docker volume rm -f "$CACHE_VOL" >/dev/null 2>&1
 # #115: dropping CHOWN produces real EPERM errors. umask 000
 # leaves new root-owned dirs usable by runpod. Supplementary
 # runpod membership lets root install the root:runpod env file
@@ -193,14 +228,49 @@ expect_refusal "failing pre_start" "Error: /pre_start.sh failed; aborting startu
     -v "$TMP/fail.sh:/pre_start.sh:ro" -e MARIMO_CACHE_DIR=/home/runpod/.cache
 
 # ── SSH ──────────────────────────────────────────────────────────────────────
-# Two newline-separated keys, as Runpod sends every key on the account.
+# Exercise multi-key setup, deduplication, key removal across restarts with a
+# persistent /root/.ssh, and preservation of manually added authorized_keys.
 ssh-keygen -q -t ed25519 -N '' -f "$TMP/id_a"
 ssh-keygen -q -t ed25519 -N '' -f "$TMP/id_b"
-chmod 644 "$TMP/id_a"   # mounted read-only; copied to a 0600 root-owned file for ssh
-EXPECT_EXEC="install -m 600 /k /tmp/k && ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i /tmp/k root@localhost 'hf --version && ty --version && uv python list --only-installed | grep -q \"3\\.13\" && test \"\$UV\" = /usr/local/bin/uv && test \"\$UV_PYTHON_INSTALL_DIR\" = /opt/uv-python'" \
-    run_suite "PUBLIC_KEY starts sshd and authorizes every key" \
-    -e "PUBLIC_KEY=$(cat "$TMP/id_b.pub")"$'\n'"$(cat "$TMP/id_a.pub")" \
-    -v "$TMP/id_a:/k:ro"
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/id_c"
+chmod 644 "$TMP/id_a" "$TMP/id_b" "$TMP/id_c"   # mounted read-only; copied to 0600 root-owned files for ssh
+docker volume rm -f "$SSH_VOL" >/dev/null 2>&1
+docker volume create "$SSH_VOL" >/dev/null
+# Seed a manually installed key C in /root/.ssh/authorized_keys before first boot.
+docker run --rm --entrypoint "" -v "$SSH_VOL:/root/.ssh" -v "$TMP/id_c.pub:/kc.pub:ro" "$IMAGE" bash -c '
+    set -euo pipefail
+    chmod 700 /root/.ssh
+    install -m 600 /kc.pub /root/.ssh/authorized_keys
+'
+# Boot 1: PUBLIC_KEY has key B, key A, and duplicate key B. All three (A, B, manual C) work.
+# Use a per-container known_hosts file so Boot 2's freshly generated host keys
+# do not collide with Boot 1's entry inside the shared /root/.ssh volume.
+EXPECT_EXEC="install -m 600 /ka /tmp/ka && install -m 600 /kb /tmp/kb && install -m 600 /kc /tmp/kc && \
+    test \"\$(wc -l < /root/.ssh/authorized_keys.runpod | tr -d ' ')\" -eq 2 && \
+    ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/ka root@localhost 'hf --version && ty --version && uv python list --only-installed | grep -q \"3\\.13\" && test \"\$UV\" = /usr/local/bin/uv && test \"\$UV_PYTHON_INSTALL_DIR\" = /opt/uv-python' && \
+    ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/kb root@localhost true && \
+    ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/kc root@localhost true" \
+    run_suite "PUBLIC_KEY starts sshd, deduplicates keys, and preserves manual authorized_keys" \
+    -e "PUBLIC_KEY=$(cat "$TMP/id_b.pub")"$'\n'"$(cat "$TMP/id_a.pub")"$'\n'"$(cat "$TMP/id_b.pub")" \
+    -v "$SSH_VOL:/root/.ssh" \
+    -v "$TMP/id_a:/ka:ro" -v "$TMP/id_b:/kb:ro" -v "$TMP/id_c:/kc:ro"
+# Boot 2 (reusing persistent /root/.ssh): key A removed from PUBLIC_KEY.
+# Key A must be rejected; key B and manual key C must still work.
+EXPECT_EXEC="install -m 600 /ka /tmp/ka && install -m 600 /kb /tmp/kb && install -m 600 /kc /tmp/kc && \
+    test \"\$(wc -l < /root/.ssh/authorized_keys.runpod | tr -d ' ')\" -eq 1 && \
+    ! ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/ka root@localhost true && \
+    ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/kb root@localhost true && \
+    ssh -o BatchMode=yes -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=accept-new -i /tmp/kc root@localhost true" \
+    run_suite "SSH key removal revokes removed PUBLIC_KEY while keeping manual keys" \
+    -e "PUBLIC_KEY=$(cat "$TMP/id_b.pub")" \
+    -v "$SSH_VOL:/root/.ssh" \
+    -v "$TMP/id_a:/ka:ro" -v "$TMP/id_b:/kb:ro" -v "$TMP/id_c:/kc:ro"
+# Boot 3 (reusing persistent /root/.ssh): PUBLIC_KEY unset.
+# Managed file is removed, sshd does not run, manual authorized_keys stays intact.
+EXPECT_EXEC="test ! -e /root/.ssh/authorized_keys.runpod && test -s /root/.ssh/authorized_keys && ! pgrep -x sshd" \
+    run_suite "empty PUBLIC_KEY clears managed keys and preserves manual authorized_keys" \
+    -v "$SSH_VOL:/root/.ssh"
+docker volume rm -f "$SSH_VOL" >/dev/null 2>&1
 
 # ── Version override ─────────────────────────────────────────────────────────
 # An empty MARIMO_VERSION (easy to leave behind in Runpod's template env UI)

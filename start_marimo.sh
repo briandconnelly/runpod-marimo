@@ -31,27 +31,49 @@ if [[ -f /pre_start.sh ]]; then
 fi
 
 # If the pod was launched with a PUBLIC_KEY (standard Runpod convention),
-# authorize it for root and start sshd. DSA is intentionally omitted — it is
-# deprecated since OpenSSH 7.0 and unavailable in recent releases.
-# SSH failures abort: a user who provided PUBLIC_KEY expects to be able to
-# SSH in, so silent failure would be worse than an explicit exit.
-if [[ -n "${PUBLIC_KEY:-}" ]]; then
-    echo "Setting up SSH..."
-    mkdir -p /root/.ssh
-    # Idempotent: avoid duplicate entries across pod stop/start cycles.
+# authorize it for root in a dedicated template-managed AuthorizedKeysFile and
+# start sshd. Replacing that file atomically on every startup ensures a key
+# removed from PUBLIC_KEY is revoked across restarts while manually installed
+# keys in /root/.ssh/authorized_keys are preserved. DSA is intentionally
+# omitted — it is deprecated since OpenSSH 7.0 and unavailable in recent
+# releases. SSH failures abort: a user who provided PUBLIC_KEY expects to be
+# able to SSH in, so silent failure would be worse than an explicit exit.
+RUNPOD_AUTHORIZED_KEYS=/root/.ssh/authorized_keys.runpod
+_write_runpod_authorized_keys() {
+    local dest="$1" tmp pubkey
+    tmp=$(mktemp "$(dirname "$dest")/.authorized_keys.runpod.XXXXXX") || return 1
+    if ! chmod 600 "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
     # PUBLIC_KEY can hold several newline-separated keys (Runpod sends every
     # key on the account), so dedup per key. A single grep against the whole
     # variable would treat each line as an independent -F pattern and skip
     # the append when ANY one key already matched, silently dropping the rest.
-    touch /root/.ssh/authorized_keys
+    # Every write is checked explicitly because this function is invoked in an
+    # `if` condition, where Bash suppresses errexit.
     while IFS= read -r pubkey; do
-        [[ -z "$pubkey" ]] && continue
-        if ! grep -Fxq -- "$pubkey" /root/.ssh/authorized_keys; then
-            printf '%s\n' "$pubkey" >> /root/.ssh/authorized_keys
+        [[ -z "${pubkey//[[:space:]]/}" ]] && continue
+        if ! grep -Fxq -- "$pubkey" "$tmp"; then
+            if ! printf '%s\n' "$pubkey" >> "$tmp"; then
+                rm -f -- "$tmp"
+                return 1
+            fi
         fi
     done <<< "$PUBLIC_KEY"
+    if ! mv -f -- "$tmp" "$dest"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+if [[ -n "${PUBLIC_KEY:-}" ]]; then
+    echo "Setting up SSH..."
+    mkdir -p /root/.ssh
     chmod 700 /root/.ssh
-    chmod 600 /root/.ssh/authorized_keys
+    if ! _write_runpod_authorized_keys "$RUNPOD_AUTHORIZED_KEYS"; then
+        echo "Error: failed to write '$RUNPOD_AUTHORIZED_KEYS'" >&2
+        exit 1
+    fi
 
     for keytype in rsa ecdsa ed25519; do
         keyfile="/etc/ssh/ssh_host_${keytype}_key"
@@ -73,6 +95,10 @@ if [[ -n "${PUBLIC_KEY:-}" ]]; then
         echo "Error: failed to start sshd after PUBLIC_KEY was provided" >&2
         exit 1
     fi
+else
+    # Revoke any previously template-managed keys when PUBLIC_KEY is no longer
+    # set; manually installed entries in /root/.ssh/authorized_keys stay intact.
+    rm -f -- "$RUNPOD_AUTHORIZED_KEYS"
 fi
 
 # ── Workspace and cache directories ──────────────────────────────────────────
@@ -443,67 +469,21 @@ UVX_CACHE_ARG=""
 # launcher above runs from the prewarmed cache, but each notebook's --sandbox
 # `uv sync` uses UV_CACHE_DIR, which is empty on a fresh volume, so without
 # this every first notebook open re-downloads marimo and its dependencies.
-# Only package and interpreter buckets are copied, never cached tool or
-# script environments. A cache makes nothing importable: a sandbox installs
-# exactly what the notebook's PEP 723 header declares, wherever the wheels
-# come from. Wheel entries are relative symlinks into archive-v0, so the
-# copy is self-contained.
-# The copy goes to a staging dir inside the cache, and each entry is then
-# moved into place with rename(2), so it lands whole or not at all: a pod
-# stopped mid-seed cannot leave a truncated file that uv would later trust.
-# Existing entries are never replaced, and atomic placement keeps a uv in
-# another pod sharing this cache from ever seeing a partial entry. Runs as
-# runpod so it needs no chown (#115). A versioned marker makes it once per
-# image marimo and uv version; a failure warns and leaves no marker, so the
-# next boot retries and sandboxes fall back to downloads.
+# Runs as runpod via seed_uv_cache.sh so it needs no chown (#115) and can be
+# unit-tested in isolation. A versioned marker makes it once per image marimo
+# and uv version; a failure warns and leaves no marker, so the next boot
+# retries and sandboxes fall back to downloads.
 PREWARMED_CACHE=/home/runpod/.cache/uv
+SEED_SCRIPT=/usr/local/lib/runpod-marimo/seed_uv_cache.sh
 UV_VERSION_SEED=$(uv --version 2>/dev/null | awk '{print $2}')
-if [[ -n "$PREWARMED_VERSION" && -n "$UV_VERSION_SEED" && -d "$PREWARMED_CACHE" && ! "$UV_CACHE_DIR" -ef "$PREWARMED_CACHE" ]]; then
+if [[ -n "$PREWARMED_VERSION" && -n "$UV_VERSION_SEED" && -d "$PREWARMED_CACHE" && -x "$SEED_SCRIPT" && ! "$UV_CACHE_DIR" -ef "$PREWARMED_CACHE" ]]; then
     # Keyed on uv's version too: a uv upgrade can move a bucket to a new
     # format (wheels-v7 -> wheels-v8), which an older seed never copied.
     SEED_MARKER="$UV_CACHE_DIR/.runpod-marimo-seeded-${PREWARMED_VERSION}-uv${UV_VERSION_SEED}"
     if [[ ! -e "$SEED_MARKER" ]]; then
         echo "Seeding ${UV_CACHE_DIR} from the image's prewarmed uv cache (once per image marimo and uv version)..."
-        UV_CACHE_Q=$(printf '%q' "$UV_CACHE_DIR")
-        SEED_MARKER_Q=$(printf '%q' "$SEED_MARKER")
-        if su -l runpod -c "bash -s -- $UV_CACHE_Q $SEED_MARKER_Q" <<'SEED'
-cache=$1
-marker=$2
-src=/home/runpod/.cache/uv
-# Pods can share one cache on a network volume, so each seed gets its own
-# staging dir. Ones abandoned by an interrupted boot are swept after an hour.
-find "$cache" -mindepth 1 -maxdepth 1 -name '.runpod-marimo-seed.*' -mmin +60 \
-    -exec rm -rf -- {} + 2>/dev/null
-staging=$(mktemp -d "$cache/.runpod-marimo-seed.XXXXXX") || exit 1
-trap 'cd / && rm -rf -- "$staging" "$staging.list"' EXIT
-for bucket in "$src"/{archive-v0,wheels-v*,simple-v*,sdists-v*,interpreter-v*}; do
-    [[ -d "$bucket" ]] || continue
-    cp -R -- "$bucket" "$staging/" || exit 1
-done
-cd -- "$staging" || exit 1
-# Move an entry into place unless one exists. `mv -n` renames with
-# RENAME_NOREPLACE, so an entry another pod's uv publishes after the
-# existence check is kept rather than overwritten (coreutils falls back to
-# check-then-rename only on filesystems without RENAME_NOREPLACE). A skipped
-# move exits nonzero; it is a success when the destination now exists.
-_place() {
-    [[ -e "$cache/$1" || -L "$cache/$1" ]] && return 0
-    mkdir -p -- "$cache/$(dirname -- "$1")" || return 1
-    mv -n -T -- "$1" "$cache/$1" 2>/dev/null || [[ -e "$cache/$1" || -L "$cache/$1" ]]
-}
-# archive-v0 first, so no wheel symlink is ever moved in ahead of its target.
-# Its entries are immutable, content-addressed directories: move each whole.
-for entry in archive-v0/*; do
-    [[ -e "$entry" ]] || continue
-    _place "$entry" || exit 1
-done
-find . -path ./archive-v0 -prune -o \( -type f -o -type l \) -print0 > "$staging.list" || exit 1
-while IFS= read -r -d '' path; do
-    _place "${path#./}" || exit 1
-done < "$staging.list"
-touch -- "$marker"
-SEED
-        then
+        SEED_CMD=$(printf '%q ' "$SEED_SCRIPT" "$PREWARMED_CACHE" "$UV_CACHE_DIR" "$SEED_MARKER")
+        if su -l runpod -c "$SEED_CMD"; then
             echo "Seeded uv package cache for marimo ${PREWARMED_VERSION} into ${UV_CACHE_DIR}."
         else
             echo "Warning: could not seed uv cache at '${UV_CACHE_DIR}'; notebook sandboxes may need downloads." >&2
