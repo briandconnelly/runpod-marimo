@@ -426,7 +426,7 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
 
 # opencode (https://opencode.ai) is a single self-contained binary.
 # renovate: datasource=github-releases depName=anomalyco/opencode
-ARG OPENCODE_VERSION=v2.6.6
+ARG OPENCODE_VERSION=v2.6.7
 ARG OPENCODE_SHA256=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
 ARG OPENCODE_LICENSE_SHA256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b
 RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
