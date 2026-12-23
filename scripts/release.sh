@@ -53,7 +53,8 @@ echo "Release: $tag"
 # clone cannot verify a tag against one repository and publish to another.
 origin_url=$(git remote get-url origin 2>/dev/null) \
     || die "no 'origin' git remote configured"
-if [[ ! "$origin_url" =~ github\.com[:/]${REPO}(\.git)?$ ]]; then
+origin_re="^(https://github\.com/|git@github\.com:|ssh://git@github\.com(:22)?/)${REPO}(\.git)?$"
+if [[ ! "$origin_url" =~ $origin_re ]]; then
     die "origin ($origin_url) does not point to $REPO"
 fi
 
