@@ -141,7 +141,12 @@ expect_refusal "MARIMO_DISABLE_AUTH=true" "Error: MARIMO_DISABLE_AUTH is no long
 # no network at all, marimo must still start from the image's
 # prewarmed cache. #116: the suite also requires a seed marker and
 # builds a notebook sandbox offline from the persistent cache.
-run_suite_raw "first boot on an empty persistent cache, no network" \
+# #155: the prewarmed image cache must exclude huggingface_hub and ty
+# (checked here on a fresh container rather than in common.sh, because a
+# live pod with MARIMO_CACHE_DIR=/home/runpod/.cache can legitimately
+# cache those packages for a notebook), while both tools still execute.
+EXPECT_EXEC='! compgen -G "/home/runpod/.cache/uv/wheels-v*/pypi/huggingface-hub" >/dev/null && ! compgen -G "/home/runpod/.cache/uv/wheels-v*/pypi/ty" >/dev/null && su -l runpod -c "hf --version && ty --version"' \
+    run_suite_raw "first boot on an empty persistent cache, no network" \
     --network none
 # #115: dropping CHOWN produces real EPERM errors. umask 000
 # leaves new root-owned dirs usable by runpod. Supplementary

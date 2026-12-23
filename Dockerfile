@@ -79,174 +79,6 @@ RUN apt-get update --yes && \
 # exact version for reproducibility and avoids an install script at build time.
 COPY --from=uv-dist /uv /uvx /usr/local/bin/
 
-# ── GitHub CLI ───────────────────────────────────────────────────────────────
-# renovate: datasource=github-releases depName=cli/cli
-ARG GH_VERSION=v2.108.0
-ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
-RUN curl -fsSL "https://github.com/cli/cli/releases/download/${GH_VERSION}/gh_${GH_VERSION#v}_linux_amd64.tar.gz" \
-        -o /tmp/gh.tar.gz && \
-    echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c && \
-    tar -xzf /tmp/gh.tar.gz -C /tmp && \
-    install -m 755 "/tmp/gh_${GH_VERSION#v}_linux_amd64/bin/gh" /usr/local/bin/gh && \
-    install -D -m 644 "/tmp/gh_${GH_VERSION#v}_linux_amd64/LICENSE" /usr/share/licenses/gh/LICENSE && \
-    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION#v}_linux_amd64"
-
-# ── DuckDB CLI ───────────────────────────────────────────────────────────────
-# The release tarball carries no LICENSE, so it is fetched from the same tag
-# as a second checksum-verified download.
-# renovate: datasource=github-releases depName=duckdb/duckdb
-ARG DUCKDB_VERSION=v2.0.1
-ARG DUCKDB_SHA256=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
-ARG DUCKDB_LICENSE_SHA256=075c33400ffcb0c586dd106a029d3e733e9da3693f8fcb9cebfc651c8a2f14e3
-RUN curl -fsSL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz" \
-        -o /tmp/duckdb.tar.gz && \
-    echo "${DUCKDB_SHA256}  /tmp/duckdb.tar.gz" | sha256sum -c && \
-    tar -xzf /tmp/duckdb.tar.gz -C /usr/local/bin duckdb && \
-    chmod +x /usr/local/bin/duckdb && \
-    rm /tmp/duckdb.tar.gz && \
-    mkdir -p /usr/share/licenses/duckdb && \
-    curl -fsSL "https://raw.githubusercontent.com/duckdb/duckdb/${DUCKDB_VERSION}/LICENSE" \
-        -o /usr/share/licenses/duckdb/LICENSE && \
-    echo "${DUCKDB_LICENSE_SHA256}  /usr/share/licenses/duckdb/LICENSE" | sha256sum -c && \
-    chmod -R a+rX /usr/share/licenses/duckdb
-
-# ── runpodctl ────────────────────────────────────────────────────────────────
-# A bare binary with no LICENSE alongside, so the LICENSE is fetched from
-# the same tag as a second checksum-verified download.
-# renovate: datasource=github-releases depName=runpod/runpodctl
-ARG RUNPODCTL_VERSION=v3.2.0
-ARG RUNPODCTL_SHA256=0e309c582d0434708dbbff4222849de278949646ac71b33e2b32975727d51604
-ARG RUNPODCTL_LICENSE_SHA256=3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
-RUN curl -fsSL "https://github.com/runpod/runpodctl/releases/download/${RUNPODCTL_VERSION}/runpodctl-linux-amd64" \
-        -o /usr/local/bin/runpodctl && \
-    echo "${RUNPODCTL_SHA256}  /usr/local/bin/runpodctl" | sha256sum -c && \
-    chmod +x /usr/local/bin/runpodctl && \
-    mkdir -p /usr/share/licenses/runpodctl && \
-    curl -fsSL "https://raw.githubusercontent.com/runpod/runpodctl/${RUNPODCTL_VERSION}/LICENSE" \
-        -o /usr/share/licenses/runpodctl/LICENSE && \
-    echo "${RUNPODCTL_LICENSE_SHA256}  /usr/share/licenses/runpodctl/LICENSE" | sha256sum -c && \
-    chmod -R a+rX /usr/share/licenses/runpodctl
-
-# ── Node.js ──────────────────────────────────────────────────────────────────
-# Node is load-bearing for the editor, not a convenience: marimo's language
-# server bridge is JavaScript (marimo/_lsp/index.cjs), and every LSP backend
-# it offers — ty (enabled in marimo.toml), pylsp, basedpyright, pyrefly,
-# Copilot — is launched as `node index.cjs --lsp <backend>`. marimo refuses
-# to start the LSP when `node` is not on PATH, and Copilot requires Node 20+.
-#
-# Installed from the upstream release tarball rather than Ubuntu's `nodejs`
-# package because that package is Node 18, end-of-life since April 2025 and
-# no longer receiving security fixes. Only the `node` binary is installed —
-# no npm, npx or headers — so nothing here can install packages, and a
-# notebook cannot import it. The tarball carries its LICENSE, shipped under
-# /usr/share/licenses/node because this image is published publicly.
-# renovate: datasource=node-version depName=node
-ARG NODE_VERSION=26.15.1
-ARG NODE_SHA256=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
-RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
-        -o /tmp/node.tar.gz && \
-    echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c && \
-    mkdir -p /usr/share/licenses/node && \
-    tar -xzf /tmp/node.tar.gz -C /usr/local/bin --strip-components=2 \
-        "node-v${NODE_VERSION}-linux-x64/bin/node" && \
-    tar -xzf /tmp/node.tar.gz -C /usr/share/licenses/node --strip-components=1 \
-        "node-v${NODE_VERSION}-linux-x64/LICENSE" && \
-    rm /tmp/node.tar.gz && \
-    chmod 755 /usr/local/bin/node && \
-    node --version
-
-# ── Coding agents: pi and opencode ───────────────────────────────────────────
-# Both ship as pinned, checksum-verified standalone Linux builds, like every
-# other tool above. The npm route is not an option: the image ships only the
-# `node` binary (no npm), and both projects publish Bun-compiled binaries
-# that need no Node at all, so npm would add an unpinned toolchain for
-# nothing.
-#
-# Neither binary is a Python package; nothing here is importable from a
-# notebook, so the no-domain-packages rule is untouched. Both agents scan
-# ~/.agents/skills, so the marimo-pair skill linked below is discovered by
-# either one with no further wiring.
-#
-# Neither release tarball carries a LICENSE (both projects are MIT), so each
-# upstream LICENSE is fetched from the same pinned tag as a second
-# checksum-verified download. scripts/sync-checksums.sh pairs a
-# *_LICENSE_SHA256 ARG with the tool's own *_VERSION ARG for that purpose.
-
-# pi (https://pi.dev) resolves themes, assets and a wasm module relative to
-# its real path, so the whole extracted tree stays together under /opt/pi and
-# a tiny launcher goes on PATH — the same shape as pi's own installer, which
-# execs the release binary from a managed directory.
-# renovate: datasource=github-releases depName=earendil-works/pi
-ARG PI_VERSION=v1.10.0
-ARG PI_SHA256=9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82
-ARG PI_LICENSE_SHA256=4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7
-# hadolint ignore=SC2016  # the "$@" must reach the launcher unexpanded
-RUN curl -fsSL "https://github.com/earendil-works/pi/releases/download/${PI_VERSION}/pi-linux-x64.tar.gz" \
-        -o /tmp/pi.tar.gz && \
-    echo "${PI_SHA256}  /tmp/pi.tar.gz" | sha256sum -c && \
-    tar -xzf /tmp/pi.tar.gz -C /opt && \
-    rm /tmp/pi.tar.gz && \
-    test -x /opt/pi/pi && \
-    mkdir -p /usr/share/licenses/pi && \
-    curl -fsSL "https://raw.githubusercontent.com/earendil-works/pi/${PI_VERSION}/LICENSE" \
-        -o /usr/share/licenses/pi/LICENSE && \
-    echo "${PI_LICENSE_SHA256}  /usr/share/licenses/pi/LICENSE" | sha256sum -c && \
-    printf '#!/bin/sh\nexec /opt/pi/pi "$@"\n' > /usr/local/bin/pi && \
-    chmod 755 /usr/local/bin/pi && \
-    chmod -R a+rX /opt/pi /usr/share/licenses/pi
-
-# opencode (https://opencode.ai) is a single self-contained binary.
-# renovate: datasource=github-releases depName=anomalyco/opencode
-ARG OPENCODE_VERSION=v2.6.6
-ARG OPENCODE_SHA256=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
-ARG OPENCODE_LICENSE_SHA256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b
-RUN curl -fsSL "https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
-        -o /tmp/opencode.tar.gz && \
-    echo "${OPENCODE_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c && \
-    tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode && \
-    chmod 755 /usr/local/bin/opencode && \
-    rm /tmp/opencode.tar.gz && \
-    mkdir -p /usr/share/licenses/opencode && \
-    curl -fsSL "https://raw.githubusercontent.com/anomalyco/opencode/${OPENCODE_VERSION}/LICENSE" \
-        -o /usr/share/licenses/opencode/LICENSE && \
-    echo "${OPENCODE_LICENSE_SHA256}  /usr/share/licenses/opencode/LICENSE" | sha256sum -c && \
-    chmod -R a+rX /usr/share/licenses/opencode
-
-# ── marimo-pair skill ────────────────────────────────────────────────────────
-# The marimo-pair agent skill (https://github.com/marimo-team/marimo-pair)
-# lets a coding agent drive the live marimo kernel instead of editing the
-# notebook file behind the kernel's back. It is markdown plus bash — its only
-# runtime deps are bash, curl and jq, all installed above — so it does not
-# touch the no-domain-packages rule: nothing here is importable from a
-# notebook.
-#
-# Upstream documents `npx skills add` or the Claude Code plugin marketplace.
-# Neither is usable here: the image ships no npm/npx, and an unpinned
-# network install at build time would be the only unverified download in
-# this image. So the release tarball is pinned and checksum-verified like
-# every other tool above. The repo publishes no release assets, hence the
-# generated tag archive and `datasource=github-tags`.
-#
-# Only skills/marimo-pair is extracted; the sibling retro-marimo-pair skill
-# is an upstream-feedback command with no use on a pod. LICENSE lives at the
-# repo root, outside the extracted subtree, so it is unpacked separately —
-# this image is published publicly and ships Apache-2.0 code.
-# renovate: datasource=github-tags depName=marimo-team/marimo-pair
-ARG MARIMO_PAIR_VERSION=v0.1.0
-ARG MARIMO_PAIR_SHA256=dea8298a188952ba35ef4a319e3edbe8f31bd58c46931f5c7186f019b2b5cfc4
-RUN curl -fsSL "https://github.com/marimo-team/marimo-pair/archive/refs/tags/${MARIMO_PAIR_VERSION}.tar.gz" \
-        -o /tmp/marimo-pair.tar.gz && \
-    echo "${MARIMO_PAIR_SHA256}  /tmp/marimo-pair.tar.gz" | sha256sum -c && \
-    mkdir -p /opt/agent-skills /usr/share/licenses/marimo-pair && \
-    tar -xzf /tmp/marimo-pair.tar.gz -C /opt/agent-skills --strip-components=2 \
-        "marimo-pair-${MARIMO_PAIR_VERSION#v}/skills/marimo-pair" && \
-    tar -xzf /tmp/marimo-pair.tar.gz -C /usr/share/licenses/marimo-pair --strip-components=1 \
-        "marimo-pair-${MARIMO_PAIR_VERSION#v}/LICENSE" && \
-    rm /tmp/marimo-pair.tar.gz && \
-    printf 'marimo-pair %s\nhttps://github.com/marimo-team/marimo-pair\nApache-2.0; license at /usr/share/licenses/marimo-pair/LICENSE\n' \
-        "${MARIMO_PAIR_VERSION}" > /opt/agent-skills/marimo-pair/PROVENANCE && \
-    chmod -R a+rX /opt/agent-skills /usr/share/licenses/marimo-pair
-
 # ── runpod user ──────────────────────────────────────────────────────────────
 # marimo runs as `runpod` rather than root. Be clear about what that buys:
 # it is hygiene, not a security boundary. The passwordless sudo below is
@@ -273,23 +105,7 @@ RUN useradd -m -s /bin/bash runpod && \
 # workspace directory is created at runtime by start_marimo.sh so it can
 # match the actual mount point (/workspace when a Runpod network volume
 # is attached, or wherever MARIMO_WORKSPACE points).
-#
-# The marimo-pair skill is linked into the per-user skill directories that
-# agent harnesses scan, for BOTH identities a user can land as. This image
-# sets no USER, so `docker exec` and the Runpod console give a root shell,
-# and start_marimo.sh authorizes SSH keys into /root/.ssh — only marimo
-# itself runs as runpod. Linking under /home/runpod alone would leave the
-# skill undiscoverable for the shell most users actually get.
-#
-# `.claude/skills` is Claude Code's user-global location; `.agents/skills`
-# is the cross-client Agent Skills convention. Both harnesses follow
-# symlinks, so one canonical copy under /opt serves every link.
 RUN mkdir -p /home/runpod/.config/marimo && \
-    for home in /root /home/runpod; do \
-        mkdir -p "${home}/.claude/skills" "${home}/.agents/skills" && \
-        ln -sfn /opt/agent-skills/marimo-pair "${home}/.claude/skills/marimo-pair" && \
-        ln -sfn /opt/agent-skills/marimo-pair "${home}/.agents/skills/marimo-pair"; \
-    done && \
     chown -Rh runpod:runpod /home/runpod
 
 # ── Non-login shell environment ──────────────────────────────────────────────
@@ -373,7 +189,7 @@ RUN printf 'export UV=/usr/local/bin/uv\nexport UV_PYTHON_INSTALL_DIR=/opt/uv-py
 #
 # The install runs as the runpod user so uv's cache (~/.cache/uv →
 # /home/runpod/.cache/uv) stays user-owned — running as root would make
-# the cache unwritable for the later `uv tool install` step. The same
+# the cache unwritable for the later uvx marimo prewarm step. The same
 # location receives the prewarmed `uvx marimo` cache below, which lets
 # pods opting out of persistent caches (MARIMO_CACHE_DIR=/home/runpod/.cache)
 # launch marimo on the first boot without re-downloading. /opt/uv-python
@@ -387,6 +203,11 @@ RUN install -d -o runpod -g runpod /opt/uv-python && \
 
 # ── Python tools ─────────────────────────────────────────────────────────────
 # huggingface_hub and ty are installed as isolated uv tools for the runpod user.
+# Run with a throwaway UV_CACHE_DIR removed in the same RUN layer so their
+# wheels and unpacked files do not land in /home/runpod/.cache/uv, which
+# start_marimo.sh seeds onto the workspace volume on first boot. Notebooks
+# rarely declare ty or huggingface_hub, so keeping the prewarmed cache to
+# marimo[mcp,lsp] and its dependencies cuts the volume seed size.
 # marimo itself is NOT installed as a tool — it runs via uvx in its own
 # per-spec venv, which we pre-populate below so the first pod boot doesn't
 # block on marimo's download + install.
@@ -394,7 +215,8 @@ RUN install -d -o runpod -g runpod /opt/uv-python && \
 ARG HUGGINGFACE_HUB_VERSION=2.8.0
 # renovate: datasource=pypi depName=ty
 ARG TY_VERSION=1.5.0
-RUN su -l runpod -c "uv tool install huggingface_hub==${HUGGINGFACE_HUB_VERSION} && uv tool install ty==${TY_VERSION}"
+RUN su -l runpod -c "UV_CACHE_DIR=/tmp/uv-tools-cache uv tool install huggingface_hub==${HUGGINGFACE_HUB_VERSION} && UV_CACHE_DIR=/tmp/uv-tools-cache uv tool install ty==${TY_VERSION}" && \
+    rm -rf /tmp/uv-tools-cache
 
 # ── Marimo uvx cache warm-up ─────────────────────────────────────────────────
 # Populate uvx's tool-env cache so the `uvx marimo[mcp,lsp]==VER` launch in
@@ -419,6 +241,207 @@ RUN printf 'export MARIMO_VERSION=%s\n' "${MARIMO_VERSION}" >> /etc/profile.d/ru
     su -l runpod -c "uvx 'marimo[mcp,lsp]==${MARIMO_VERSION}' --version" && \
     install -d /usr/local/share/runpod-marimo && \
     printf '%s\n' "${MARIMO_VERSION}" > /usr/local/share/runpod-marimo/prewarmed-marimo-version
+
+# ── Standalone CLIs and agent skill ──────────────────────────────────────────
+# Placed below Python, uv tools and the marimo prewarm because none of those
+# depend on these binaries at build time: bumping a standalone CLI now reuses
+# the expensive Python and marimo layers above instead of rebuilding them.
+# Ordered roughly from least to most frequently bumped so routine Renovate
+# PRs invalidate as few layers as possible. Every download retries transient
+# upstream failures with `--retry 3 --retry-delay 2 --connect-timeout 30`.
+
+# ── marimo-pair skill ────────────────────────────────────────────────────────
+# The marimo-pair agent skill (https://github.com/marimo-team/marimo-pair)
+# lets a coding agent drive the live marimo kernel instead of editing the
+# notebook file behind the kernel's back. It is markdown plus bash — its only
+# runtime deps are bash, curl and jq, all installed above — so it does not
+# touch the no-domain-packages rule: nothing here is importable from a
+# notebook.
+#
+# Upstream documents `npx skills add` or the Claude Code plugin marketplace.
+# Neither is usable here: the image ships no npm/npx, and an unpinned
+# network install at build time would be the only unverified download in
+# this image. So the release tarball is pinned and checksum-verified like
+# every other standalone tool here. The repo publishes no release assets,
+# hence the generated tag archive and `datasource=github-tags`.
+#
+# Only skills/marimo-pair is extracted; the sibling retro-marimo-pair skill
+# is an upstream-feedback command with no use on a pod. LICENSE lives at the
+# repo root, outside the extracted subtree, so it is unpacked separately —
+# this image is published publicly and ships Apache-2.0 code.
+#
+# Linked into the per-user skill directories that agent harnesses scan, for
+# BOTH identities a user can land as. This image sets no USER, so `docker
+# exec` and the Runpod console give a root shell, and start_marimo.sh
+# authorizes SSH keys into /root/.ssh — only marimo itself runs as runpod.
+# `.claude/skills` is Claude Code's user-global location; `.agents/skills`
+# is the cross-client Agent Skills convention. Both harnesses follow
+# symlinks, so one canonical copy under /opt serves every link.
+# renovate: datasource=github-tags depName=marimo-team/marimo-pair
+ARG MARIMO_PAIR_VERSION=v0.1.0
+ARG MARIMO_PAIR_SHA256=dea8298a188952ba35ef4a319e3edbe8f31bd58c46931f5c7186f019b2b5cfc4
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/marimo-team/marimo-pair/archive/refs/tags/${MARIMO_PAIR_VERSION}.tar.gz" \
+        -o /tmp/marimo-pair.tar.gz && \
+    echo "${MARIMO_PAIR_SHA256}  /tmp/marimo-pair.tar.gz" | sha256sum -c && \
+    mkdir -p /opt/agent-skills /usr/share/licenses/marimo-pair && \
+    tar -xzf /tmp/marimo-pair.tar.gz -C /opt/agent-skills --strip-components=2 \
+        "marimo-pair-${MARIMO_PAIR_VERSION#v}/skills/marimo-pair" && \
+    tar -xzf /tmp/marimo-pair.tar.gz -C /usr/share/licenses/marimo-pair --strip-components=1 \
+        "marimo-pair-${MARIMO_PAIR_VERSION#v}/LICENSE" && \
+    rm /tmp/marimo-pair.tar.gz && \
+    printf 'marimo-pair %s\nhttps://github.com/marimo-team/marimo-pair\nApache-2.0; license at /usr/share/licenses/marimo-pair/LICENSE\n' \
+        "${MARIMO_PAIR_VERSION}" > /opt/agent-skills/marimo-pair/PROVENANCE && \
+    chmod -R a+rX /opt/agent-skills /usr/share/licenses/marimo-pair && \
+    for home in /root /home/runpod; do \
+        mkdir -p "${home}/.claude/skills" "${home}/.agents/skills" && \
+        ln -sfn /opt/agent-skills/marimo-pair "${home}/.claude/skills/marimo-pair" && \
+        ln -sfn /opt/agent-skills/marimo-pair "${home}/.agents/skills/marimo-pair"; \
+    done && \
+    chown -Rh runpod:runpod /home/runpod/.claude /home/runpod/.agents
+
+# ── DuckDB CLI ───────────────────────────────────────────────────────────────
+# The release tarball carries no LICENSE, so it is fetched from the same tag
+# as a second checksum-verified download.
+# renovate: datasource=github-releases depName=duckdb/duckdb
+ARG DUCKDB_VERSION=v2.0.1
+ARG DUCKDB_SHA256=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+ARG DUCKDB_LICENSE_SHA256=075c33400ffcb0c586dd106a029d3e733e9da3693f8fcb9cebfc651c8a2f14e3
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz" \
+        -o /tmp/duckdb.tar.gz && \
+    echo "${DUCKDB_SHA256}  /tmp/duckdb.tar.gz" | sha256sum -c && \
+    tar -xzf /tmp/duckdb.tar.gz -C /usr/local/bin duckdb && \
+    chmod +x /usr/local/bin/duckdb && \
+    rm /tmp/duckdb.tar.gz && \
+    mkdir -p /usr/share/licenses/duckdb && \
+    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://raw.githubusercontent.com/duckdb/duckdb/${DUCKDB_VERSION}/LICENSE" \
+        -o /usr/share/licenses/duckdb/LICENSE && \
+    echo "${DUCKDB_LICENSE_SHA256}  /usr/share/licenses/duckdb/LICENSE" | sha256sum -c && \
+    chmod -R a+rX /usr/share/licenses/duckdb
+
+# ── runpodctl ────────────────────────────────────────────────────────────────
+# A bare binary with no LICENSE alongside, so the LICENSE is fetched from
+# the same tag as a second checksum-verified download.
+# renovate: datasource=github-releases depName=runpod/runpodctl
+ARG RUNPODCTL_VERSION=v3.2.0
+ARG RUNPODCTL_SHA256=0e309c582d0434708dbbff4222849de278949646ac71b33e2b32975727d51604
+ARG RUNPODCTL_LICENSE_SHA256=3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/runpod/runpodctl/releases/download/${RUNPODCTL_VERSION}/runpodctl-linux-amd64" \
+        -o /usr/local/bin/runpodctl && \
+    echo "${RUNPODCTL_SHA256}  /usr/local/bin/runpodctl" | sha256sum -c && \
+    chmod +x /usr/local/bin/runpodctl && \
+    mkdir -p /usr/share/licenses/runpodctl && \
+    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://raw.githubusercontent.com/runpod/runpodctl/${RUNPODCTL_VERSION}/LICENSE" \
+        -o /usr/share/licenses/runpodctl/LICENSE && \
+    echo "${RUNPODCTL_LICENSE_SHA256}  /usr/share/licenses/runpodctl/LICENSE" | sha256sum -c && \
+    chmod -R a+rX /usr/share/licenses/runpodctl
+
+# ── Node.js ──────────────────────────────────────────────────────────────────
+# Node is load-bearing for the editor, not a convenience: marimo's language
+# server bridge is JavaScript (marimo/_lsp/index.cjs), and every LSP backend
+# it offers — ty (enabled in marimo.toml), pylsp, basedpyright, pyrefly,
+# Copilot — is launched as `node index.cjs --lsp <backend>`. marimo refuses
+# to start the LSP when `node` is not on PATH, and Copilot requires Node 20+.
+#
+# Installed from the upstream release tarball rather than Ubuntu's `nodejs`
+# package because that package is Node 18, end-of-life since April 2025 and
+# no longer receiving security fixes. Only the `node` binary is installed —
+# no npm, npx or headers — so nothing here can install packages, and a
+# notebook cannot import it. The tarball carries its LICENSE, shipped under
+# /usr/share/licenses/node because this image is published publicly.
+# renovate: datasource=node-version depName=node
+ARG NODE_VERSION=26.15.1
+ARG NODE_SHA256=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
+        -o /tmp/node.tar.gz && \
+    echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c && \
+    mkdir -p /usr/share/licenses/node && \
+    tar -xzf /tmp/node.tar.gz -C /usr/local/bin --strip-components=2 \
+        "node-v${NODE_VERSION}-linux-x64/bin/node" && \
+    tar -xzf /tmp/node.tar.gz -C /usr/share/licenses/node --strip-components=1 \
+        "node-v${NODE_VERSION}-linux-x64/LICENSE" && \
+    rm /tmp/node.tar.gz && \
+    chmod 755 /usr/local/bin/node && \
+    node --version
+
+# ── GitHub CLI ───────────────────────────────────────────────────────────────
+# renovate: datasource=github-releases depName=cli/cli
+ARG GH_VERSION=v2.108.0
+ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/cli/cli/releases/download/${GH_VERSION}/gh_${GH_VERSION#v}_linux_amd64.tar.gz" \
+        -o /tmp/gh.tar.gz && \
+    echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c && \
+    tar -xzf /tmp/gh.tar.gz -C /tmp && \
+    install -m 755 "/tmp/gh_${GH_VERSION#v}_linux_amd64/bin/gh" /usr/local/bin/gh && \
+    install -D -m 644 "/tmp/gh_${GH_VERSION#v}_linux_amd64/LICENSE" /usr/share/licenses/gh/LICENSE && \
+    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION#v}_linux_amd64"
+
+# ── Coding agents: pi and opencode ───────────────────────────────────────────
+# Both ship as pinned, checksum-verified standalone Linux builds, like every
+# other tool above. The npm route is not an option: the image ships only the
+# `node` binary (no npm), and both projects publish Bun-compiled binaries
+# that need no Node at all, so npm would add an unpinned toolchain for
+# nothing.
+#
+# Neither binary is a Python package; nothing here is importable from a
+# notebook, so the no-domain-packages rule is untouched. Both agents scan
+# ~/.agents/skills, so the marimo-pair skill linked above is discovered by
+# either one with no further wiring.
+#
+# Neither release tarball carries a LICENSE (both projects are MIT), so each
+# upstream LICENSE is fetched from the same pinned tag as a second
+# checksum-verified download. scripts/sync-checksums.sh pairs a
+# *_LICENSE_SHA256 ARG with the tool's own *_VERSION ARG for that purpose.
+
+# pi (https://pi.dev) resolves themes, assets and a wasm module relative to
+# its real path, so the whole extracted tree stays together under /opt/pi and
+# a tiny launcher goes on PATH — the same shape as pi's own installer, which
+# execs the release binary from a managed directory.
+# renovate: datasource=github-releases depName=earendil-works/pi
+ARG PI_VERSION=v1.10.0
+ARG PI_SHA256=9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82
+ARG PI_LICENSE_SHA256=4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7
+# hadolint ignore=SC2016  # the "$@" must reach the launcher unexpanded
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/earendil-works/pi/releases/download/${PI_VERSION}/pi-linux-x64.tar.gz" \
+        -o /tmp/pi.tar.gz && \
+    echo "${PI_SHA256}  /tmp/pi.tar.gz" | sha256sum -c && \
+    tar -xzf /tmp/pi.tar.gz -C /opt && \
+    rm /tmp/pi.tar.gz && \
+    test -x /opt/pi/pi && \
+    mkdir -p /usr/share/licenses/pi && \
+    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://raw.githubusercontent.com/earendil-works/pi/${PI_VERSION}/LICENSE" \
+        -o /usr/share/licenses/pi/LICENSE && \
+    echo "${PI_LICENSE_SHA256}  /usr/share/licenses/pi/LICENSE" | sha256sum -c && \
+    printf '#!/bin/sh\nexec /opt/pi/pi "$@"\n' > /usr/local/bin/pi && \
+    chmod 755 /usr/local/bin/pi && \
+    chmod -R a+rX /opt/pi /usr/share/licenses/pi
+
+# opencode (https://opencode.ai) is a single self-contained binary.
+# renovate: datasource=github-releases depName=anomalyco/opencode
+ARG OPENCODE_VERSION=v2.6.6
+ARG OPENCODE_SHA256=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
+ARG OPENCODE_LICENSE_SHA256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b
+RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
+        -o /tmp/opencode.tar.gz && \
+    echo "${OPENCODE_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c && \
+    tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode && \
+    chmod 755 /usr/local/bin/opencode && \
+    rm /tmp/opencode.tar.gz && \
+    mkdir -p /usr/share/licenses/opencode && \
+    curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+        "https://raw.githubusercontent.com/anomalyco/opencode/${OPENCODE_VERSION}/LICENSE" \
+        -o /usr/share/licenses/opencode/LICENSE && \
+    echo "${OPENCODE_LICENSE_SHA256}  /usr/share/licenses/opencode/LICENSE" | sha256sum -c && \
+    chmod -R a+rX /usr/share/licenses/opencode
 
 # ── Marimo config ────────────────────────────────────────────────────────────
 COPY marimo.toml /home/runpod/.config/marimo/marimo.toml
