@@ -362,7 +362,8 @@ ENV UV=/usr/local/bin/uv \
 # hadolint ignore=SC2016  # $PATH must stay literal in runpod-env.sh (expanded for /etc/environment)
 RUN printf 'export UV=/usr/local/bin/uv\nexport UV_PYTHON_INSTALL_DIR=/opt/uv-python\nexport PATH="/home/runpod/.local/bin:$PATH"\n' \
         > /etc/profile.d/runpod-env.sh && \
-    printf 'PATH="%s"\nUV=/usr/local/bin/uv\nUV_PYTHON_INSTALL_DIR=/opt/uv-python\n' "$PATH" \
+    printf 'PATH="%s:/home/runpod/.local/bin"\nUV=/usr/local/bin/uv\nUV_PYTHON_INSTALL_DIR=/opt/uv-python\n' \
+        "${PATH#/home/runpod/.local/bin:}" \
         > /etc/environment
 
 # ── Python ───────────────────────────────────────────────────────────────────

@@ -604,6 +604,11 @@ shared_tests() {
     check "runpod-env.sh exists"                         test -r "$RE_ENV"
     check "runpod-env.sh exports UV path"                grep -qF 'export UV=/usr/local/bin/uv' "$RE_ENV"
     check "runpod-env.sh exports MARIMO_VERSION"         grep -q 'export MARIMO_VERSION=' "$RE_ENV"
+    if [[ -n "$EFFECTIVE_MARIMO_VERSION" ]]; then
+        # shellcheck disable=SC2016  # $MARIMO_VERSION must expand in the inner shell
+        check "runpod login shell exports MARIMO_VERSION=$EFFECTIVE_MARIMO_VERSION" \
+            eq "$(as_runpod 'printf %s "$MARIMO_VERSION"' 2>/dev/null)" "$EFFECTIVE_MARIMO_VERSION"
+    fi
     check "zz-pod-env.sh exists"                             test -r "$ZZ_ENV"
     check "zz-pod-env.sh does not leak PUBLIC_KEY"            not grep -q '^export PUBLIC_KEY' "$ZZ_ENV"
     check "zz-pod-env.sh does not leak JUPYTER_PASSWORD"      not grep -q '^export JUPYTER_PASSWORD' "$ZZ_ENV"
