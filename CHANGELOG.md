@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release publishing (`.github/workflows/docker-publish.yml`) now promotes explicitly approved, immutable candidate digests built once by `.github/workflows/release-candidate.yml` (`rc-<sha7>-run<id>-{cpu,gpu}`) via `scripts/promote-image.sh` instead of rebuilding on tag push. Both CPU and GPU digests are verified (existence, git tag commit, version label, and variant) before any public tag is updated, so the GPU image users pull is byte-for-byte identical to the digest validated on a live Runpod GPU pod and a candidate rerun cannot silently substitute another build. `scripts/release.sh` now verifies that the bare and `-gpu` version tags resolve to the same digest and accepts `--gpu-digest` (rejecting `--gpu-digest` with `--skip-image-check`).
 - Extracted uv cache seeding from `start_marimo.sh` into `/usr/local/lib/runpod-marimo/seed_uv_cache.sh`, serialized concurrent seeders with `flock`, and added unit and container smoke tests covering cache upgrades (including legacy non-timestamp-preserving caches), mixed-version volumes, concurrent seeders, and interrupted-seed recovery.
 - Clarified in the READMEs that PEP 723 inline metadata makes notebooks portable across machines with `uv` rather than guaranteeing identical execution across different Python, OS, or CUDA environments.
+- Updated opencode to v2.6.7.
+- Updated pi to v1.11.0.
 
 ### Fixed
 
