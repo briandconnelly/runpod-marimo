@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Renovate's Ubuntu base-image constraint now uses the exact valid version `24.04` instead of the unsupported `<26.04` range, restoring dependency-update PRs while continuing to keep the CPU and GPU variants on the same Ubuntu release.
 - Non-interactive direct SSH sessions (`ssh root@<pod> <cmd>`) now inherit `PATH` (including `/home/runpod/.local/bin`), `UV`, and `UV_PYTHON_INSTALL_DIR` via `/etc/environment`, so `hf`, `ty`, and `uv`'s installed Python work without a login or interactive shell.
 - Setting `MARIMO_VERSION` to an empty string (for example from a blank Runpod template environment variable) now defaults to the image's prewarmed version and boots offline instead of failing startup with an opaque `uvx` PEP 508 error.
 - Removing an SSH key from `PUBLIC_KEY` now revokes it across restarts when `/root/.ssh` persists. Template-managed keys are written atomically to `/root/.ssh/authorized_keys.runpod` (configured via `/etc/ssh/sshd_config.d/50-runpod-marimo.conf`) and removed when `PUBLIC_KEY` is unset, while manually installed keys in `/root/.ssh/authorized_keys` remain untouched. Pods upgraded from 0.12.0 or earlier with a persistent `/root/.ssh` should prune any previously appended `PUBLIC_KEY` entries from `/root/.ssh/authorized_keys` once.
