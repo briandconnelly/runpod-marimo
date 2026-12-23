@@ -57,6 +57,18 @@ output_has() {
 # glob_exists GLOB      — at least one path matches GLOB (GLOB is quoted by the caller)
 glob_exists() { compgen -G "$1" >/dev/null; }
 
+# cmdline_has_arg PID ARG — /proc/PID/cmdline has an exact NUL-delimited argv entry equal to ARG
+cmdline_has_arg() {
+    tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | grep -Fxq -- "$2"
+}
+
+# cmd_version_ok CMD... — CMD exits 0 and prints a semantic version (X.Y.Z)
+cmd_version_ok() {
+    local out
+    out=$("$@" 2>/dev/null) || return 1
+    grep -qE '[0-9]+\.[0-9]+\.[0-9]+' <<< "$out"
+}
+
 # http_code URL [CURL-ARGS...] — print the HTTP status for a GET of URL
 http_code() {
     local url="$1"; shift
@@ -250,8 +262,8 @@ shared_tests() {
     check "marimo NOT installed as tool"      not output_has -w 'marimo' as_runpod 'uv tool list'
     for cmd in "hf --version" "ty --version"; do
         # shellcheck disable=SC2086  # $cmd is a fixed "tool flag" pair
-        check "$cmd runs as root"   output_has -E '[0-9]+\.[0-9]+\.[0-9]+' $cmd
-        check "$cmd runs as runpod" output_has -E '[0-9]+\.[0-9]+\.[0-9]+' as_runpod "$cmd"
+        check "$cmd runs as root"   cmd_version_ok $cmd
+        check "$cmd runs as runpod" cmd_version_ok as_runpod "$cmd"
     done
 
     section "HTTP endpoint"
@@ -405,24 +417,28 @@ shared_tests() {
         # prewarmed version; a runtime override resolves into UV_CACHE_DIR.
         IFS= read -r PREWARMED_VERSION < /usr/local/share/runpod-marimo/prewarmed-marimo-version 2>/dev/null || true
         check "prewarmed marimo version recorded" test -n "$PREWARMED_VERSION"
-        local LAUNCHER_PID LAUNCHER_ARGS
+        local LAUNCHER_PID
         LAUNCHER_PID=$(ps -o ppid= -p "$MARIMO_PID" | tr -d ' ')
-        LAUNCHER_ARGS=" $(tr '\0' ' ' < /proc/"$LAUNCHER_PID"/cmdline 2>/dev/null) "
         if [[ -n "${MARIMO_VERSION:-}" ]]; then
-            local MARIMO_CLI_Q RUNNING_MARIMO_VERSION
+            local MARIMO_CLI_Q RUNNING_MARIMO_VERSION=""
             MARIMO_CLI_Q=$(printf '%q' "$MARIMO_ENV_CLI")
-            RUNNING_MARIMO_VERSION=$(as_runpod "$MARIMO_CLI_Q --version" 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+            if RUNNING_MARIMO_VERSION=$(as_runpod "$MARIMO_CLI_Q --version" 2>/dev/null); then
+                RUNNING_MARIMO_VERSION=$(printf '%s\n' "$RUNNING_MARIMO_VERSION" | tr -d '\r' | tail -n 1)
+            else
+                RUNNING_MARIMO_VERSION=""
+            fi
             check "running marimo reports version $MARIMO_VERSION" \
                 eq "$RUNNING_MARIMO_VERSION" "$MARIMO_VERSION"
             check "launcher requested marimo[mcp,lsp]==$MARIMO_VERSION" \
-                has_substr "$LAUNCHER_ARGS" " marimo[mcp,lsp]==${MARIMO_VERSION} "
+                cmdline_has_arg "$LAUNCHER_PID" "marimo[mcp,lsp]==${MARIMO_VERSION}"
         fi
         if [[ -n "$PREWARMED_VERSION" && "$PREWARMED_VERSION" == "${MARIMO_VERSION:-}" ]]; then
             check "marimo env comes from the prewarmed cache" \
                 has_prefix "$MARIMO_BIN" /home/runpod/.cache/uv/
             # A stale cached index made the prewarmed launch need PyPI anyway;
             # the launcher (marimo's parent) must run --offline.
-            check "prewarmed launcher runs uvx --offline" has_substr "$LAUNCHER_ARGS" ' --offline '
+            check "prewarmed launcher runs uvx --offline" \
+                cmdline_has_arg "$LAUNCHER_PID" --offline
         fi
         check "mcp streamable-http client importable" \
             "$MARIMO_ENV_PY" -c 'from mcp.client.streamable_http import streamable_http_client'
