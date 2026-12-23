@@ -65,7 +65,7 @@ CI only smoke-tests the CPU variant (GitHub has no GPU runners), yet bare versio
 
 1. Push the release-candidate image to a registry and launch a Runpod GPU pod from it.
 2. Confirm in the Runpod console that the pod's port 2971 reaches **Ready** and the marimo UI is reachable through the web proxy with the resolved access token. (Token auth once broke the proxy's readiness probe — see the 0.5.2 changelog entry — so this must be re-verified through the real proxy, not just with local curl.)
-3. Open and run a notebook in the browser, then run `tests/run-remote.sh <ssh-target> gpu`. The sandbox-isolation and ctypes CUDA sections skip silently without an open notebook; require them to run, and read the printed summary for zero failures.
+3. Open and run a notebook in the browser (to verify the live WebSocket/kernel path through the proxy), then run `tests/run-remote.sh <ssh-target> gpu`. The headless sandbox-isolation and ctypes CUDA probes run automatically even without an open notebook; for a pre-release run, also confirm that the live sandbox-venv checks (`Sandbox isolation` and `live sandbox:` CUDA checks) ran rather than skipping, and read the printed summary for zero failures.
 
 ## Validation
 
