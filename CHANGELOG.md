@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The release workflow now runs the full `tests/ci-suites.sh` smoke-test suite before publishing GHCR tags instead of a single ephemeral-cache container, closing the gap between PR checks and release builds (which can re-resolve dependencies when cached layers are unavailable) and dumping container logs on failure.
+- `.github/workflows/release-candidate.yml` now runs the full `tests/ci-suites.sh` smoke-test suite on the CPU candidate before pushing it, replacing the old release workflow's single ephemeral-cache container test, closing the gap between PR checks and release builds (which can re-resolve dependencies when cached layers are unavailable) and dumping container logs on failure. `.github/workflows/docker-publish.yml` only verifies and promotes the approved immutable digests; it does not rebuild or retest them.
 - Smoke tests now execute `hf --version` and `ty --version` as both `root` and `runpod` (rather than only checking `uv tool list`) and verify that the running marimo binary reports the requested `MARIMO_VERSION` and resolves overrides from `$UV_CACHE_DIR` instead of the prewarmed cache.
 - `huggingface_hub` and `ty` are now installed using a throwaway `UV_CACHE_DIR` removed in the same `RUN` layer, keeping them out of the prewarmed `/home/runpod/.cache/uv` cache seeded onto workspace volumes on first boot (~57 MB / 465 fewer entries copied on seed, ~84 MB smaller unpacked image).
 - Moved the standalone CLI and `marimo-pair` installs in the Dockerfile below the Python, `uv` tool, and `marimo` prewarm layers, ordered by update frequency, so Renovate bumps to standalone CLIs reuse cached Python and marimo layers.
