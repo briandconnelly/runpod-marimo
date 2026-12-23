@@ -9,8 +9,8 @@ The image is published in two variants from a single Dockerfile:
 
 | Variant | Base image | Tag examples |
 |---|---|---|
-| GPU | `nvidia/cuda:*-runtime-ubuntu24.04` | `0.12.0`, `0.12`, `0.12.0-gpu`, `0.12-gpu` |
-| CPU | `ubuntu:24.04` | `0.12.0-cpu`, `0.12-cpu` |
+| GPU | `nvidia/cuda:*-runtime-ubuntu24.04` | `0.13.0`, `0.13`, `0.13.0-gpu`, `0.13-gpu` |
+| CPU | `ubuntu:24.04` | `0.13.0-cpu`, `0.13-cpu` |
 
 Bare version tags (without a `-gpu` or `-cpu` suffix) resolve to the GPU variant.
 
