@@ -405,7 +405,7 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
 # execs the release binary from a managed directory.
 # renovate: datasource=github-releases depName=earendil-works/pi
 ARG PI_VERSION=v1.12.0
-ARG PI_SHA256=347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba
+ARG PI_SHA256=993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966
 ARG PI_LICENSE_SHA256=4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7
 # hadolint ignore=SC2016  # the "$@" must reach the launcher unexpanded
 RUN curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
