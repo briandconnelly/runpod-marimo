@@ -212,7 +212,7 @@ RUN install -d -o runpod -g runpod /opt/uv-python && \
 # per-spec venv, which we pre-populate below so the first pod boot doesn't
 # block on marimo's download + install.
 # renovate: datasource=pypi depName=huggingface_hub
-ARG HUGGINGFACE_HUB_VERSION=2.8.0
+ARG HUGGINGFACE_HUB_VERSION=2.9.0
 # renovate: datasource=pypi depName=ty
 ARG TY_VERSION=1.5.0
 RUN su -l runpod -c "UV_CACHE_DIR=/tmp/uv-tools-cache uv tool install huggingface_hub==${HUGGINGFACE_HUB_VERSION} && UV_CACHE_DIR=/tmp/uv-tools-cache uv tool install ty==${TY_VERSION}" && \
